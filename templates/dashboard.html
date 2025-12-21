@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - NIDS{% endblock %}
+
+{% block content %}
+<div class="dashboard-container">
+    <div class="dashboard-header">
+        <h2>Real-Time Network Monitoring Dashboard</h2>
+        <div class="status-indicator" id="statusIndicator">
+            <span class="status-dot" id="statusDot"></span>
+            <span id="statusText">Loading...</span>
+        </div>
+    </div>
+    
+    <!-- Monitoring Controls -->
+    <div class="monitor-controls-section">
+        <div class="monitor-controls">
+            <div class="monitor-mode-selection">
+                <h4>Monitoring Mode</h4>
+                <div class="mode-options">
+                    <label>
+                        <input type="radio" name="monitorMode" value="simulation" checked>
+                        Simulation Mode (PCAP Replay)
+                    </label>
+                    <label>
+                        <input type="radio" name="monitorMode" value="live">
+                        Live Mode (Real-time Capture)
+                    </label>
+                </div>
+                <div id="simulationOptions" class="mode-options-detail">
+                    <label>PCAP File Path:</label>
+                    <input type="text" id="pcapFile" value="pcaps/synflood.pcap" placeholder="pcaps/synflood.pcap">
+                </div>
+                <div id="liveOptions" class="mode-options-detail" style="display:none;">
+                    <label>Network Interface:</label>
+                    <input type="text" id="networkInterface" value="Wi-Fi" placeholder="Wi-Fi or eth0">
+                </div>
+            </div>
+            <div class="monitor-buttons">
+                <button id="startMonitorBtn" class="btn btn-success">Start Monitoring</button>
+                <button id="stopMonitorBtn" class="btn btn-danger">Stop Monitoring</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Status Cards -->
+    <div class="status-cards">
+        <div class="card">
+            <div class="card-header">Network Status</div>
+            <div class="card-value" id="networkStatus">NORMAL</div>
+            <div class="card-label" id="networkStatusLabel">System Operational</div>
+        </div>
+        
+        <div class="card">
+            <div class="card-header">Active Flows</div>
+            <div class="card-value" id="activeFlows">0</div>
+            <div class="card-label">Current Connections</div>
+        </div>
+        
+        <div class="card">
+            <div class="card-header">Threat Score</div>
+            <div class="card-value" id="threatScore">0.000</div>
+            <div class="card-label">Probability</div>
+        </div>
+        
+        <div class="card">
+            <div class="card-header">DDoS Risk</div>
+            <div class="card-value" id="ddosRisk">0.000</div>
+            <div class="card-label">Risk Level</div>
+        </div>
+    </div>
+    
+    <!-- Charts Row 1 -->
+    <div class="charts-row">
+        <div class="chart-container">
+            <h3>Traffic Over Time</h3>
+            <canvas id="trafficChart"></canvas>
+        </div>
+        
+        <div class="chart-container">
+            <h3>Threat Probability Timeline</h3>
+            <canvas id="threatChart"></canvas>
+        </div>
+    </div>
+    
+    <!-- Charts Row 2 -->
+    <div class="charts-row">
+        <div class="chart-container">
+            <h3>Protocol Distribution</h3>
+            <canvas id="protocolChart"></canvas>
+        </div>
+        
+        <div class="chart-container">
+            <h3>Attack Event Timeline</h3>
+            <canvas id="attackChart"></canvas>
+        </div>
+    </div>
+    
+    <!-- Event Log -->
+    <div class="event-log-container">
+        <h3>Live Event Log</h3>
+        <div class="event-log" id="eventLog">
+            <div class="event-log-entry">Waiting for events...</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endblock %}
+

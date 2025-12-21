@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}Alerts Management - NIDS{% endblock %}
+
+{% block content %}
+<div class="admin-container">
+    <div class="admin-header">
+        <h2>Alerts Management</h2>
+    </div>
+    
+    <div class="admin-nav">
+        <a href="{{ url_for('admin_panel') }}" class="nav-item">Overview</a>
+        <a href="{{ url_for('admin_alerts') }}" class="nav-item active">Alerts</a>
+        <a href="{{ url_for('admin_settings') }}" class="nav-item">Settings</a>
+    </div>
+    
+    <div class="admin-content">
+        <!-- Filters -->
+        <div class="filters-section">
+            <h3>Filters</h3>
+            <div class="filters-grid">
+                <div class="filter-item">
+                    <label>Alert Type:</label>
+                    <select id="filterType">
+                        <option value="">All</option>
+                        <option value="THREAT">Threat</option>
+                        <option value="DDOS">DDoS</option>
+                    </select>
+                </div>
+                <div class="filter-item">
+                    <label>Severity:</label>
+                    <select id="filterSeverity">
+                        <option value="">All</option>
+                        <option value="LOW">Low</option>
+                        <option value="MEDIUM">Medium</option>
+                        <option value="HIGH">High</option>
+                    </select>
+                </div>
+                <div class="filter-item">
+                    <label>Start Date:</label>
+                    <input type="date" id="filterStartDate">
+                </div>
+                <div class="filter-item">
+                    <label>End Date:</label>
+                    <input type="date" id="filterEndDate">
+                </div>
+                <div class="filter-item">
+                    <button id="applyFiltersBtn" class="btn btn-primary">Apply Filters</button>
+                    <button id="exportAlertsBtn" class="btn btn-secondary">Export CSV</button>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Alerts Table -->
+        <div class="alerts-section">
+            <h3>Alerts (<span id="alertsCount">0</span>)</h3>
+            <div class="table-container">
+                <table class="alerts-table" id="alertsTable">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Timestamp</th>
+                            <th>Type</th>
+                            <th>Severity</th>
+                            <th>Source IP</th>
+                            <th>Dest IP</th>
+                            <th>Threat Score</th>
+                            <th>DDoS Score</th>
+                            <th>Flows</th>
+                            <th>Protocol</th>
+                        </tr>
+                    </thead>
+                    <tbody id="alertsTableBody">
+                        <tr><td colspan="10">Loading alerts...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/admin_alerts.js') }}"></script>
+{% endblock %}
+

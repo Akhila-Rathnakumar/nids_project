@@ -1,0 +1,95 @@
+# =========================
+# Python
+# =========================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Virtual environments
+venv/
+env/
+nds_env/
+.venv/
+
+# =========================
+# Environment & Secrets
+# =========================
+.env
+.env.*
+*.env
+config.py
+secrets.py
+
+# =========================
+# Flask
+# =========================
+instance/
+*.log
+flask_session/
+session/
+
+# =========================
+# ML / Data
+# =========================
+models/*.pkl
+models/*.joblib
+models/*.h5
+models/*.onnx
+models/checkpoints/
+models/training/
+
+# =========================
+# PCAP & Network Data
+# =========================
+pcaps/
+*.pcap
+*.pcapng
+
+# =========================
+# Database
+# =========================
+*.db
+*.sqlite
+*.sql.dump
+*.sql.gz
+
+# =========================
+# MySQL dumps (safety)
+# =========================
+backup/
+db_backup/
+
+# =========================
+# OS / IDE
+# =========================
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# =========================
+# Node / Frontend (if added later)
+# =========================
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# =========================
+# Coverage / Testing
+# =========================
+.coverage
+htmlcov/
+.pytest_cache/
+
+# =========================
+# Docker (if added later)
+# =========================
+docker-compose.override.yml

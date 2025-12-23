@@ -87,6 +87,39 @@ SECRET_KEY=your-secret-key-here
 
 ## 🏃 Running the Application
 
+## Setup databse:
+STEP 1️⃣ Run the SOURCE command (this executes schema.sql)
+eg:SOURCE C:/Users/ADMIN/Desktop/New folder/threat_ddos_full/NDS2/db/schema.sql;
+
+STEP 2️⃣ Watch output
+
+You should see messages like:
+
+Query OK, 0 rows affected
+Query OK, 1 row affected
+
+
+🔍 STEP 3️⃣ VERIFY TABLES (MANDATORY)
+
+Still inside MySQL:
+
+USE nids_db;
+SHOW TABLES;
+
+✅ EXPECTED OUTPUT
+admins
+alerts
+traffic_stats
+system_settings
+alert_state
+
+🔁 STEP 4️⃣ Exit MySQL & Restart Flask
+exit;
+
+
+Then in PowerShell:
+
+python app.py
 ### Start the Flask Server
 
 ```bash

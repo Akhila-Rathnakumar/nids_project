@@ -10,7 +10,6 @@ from collections import defaultdict, deque
 from typing import Dict, List, Optional
 from datetime import datetime
 
-# Note: We'll use scapy directly instead of gateway_sniffer
 from flow_engine.flow_builder import flows, expire_flows, flow_key, update_flow
 from flow_engine.aggregator import update_aggregate, get_aggregate
 from models.db import Database
@@ -26,7 +25,6 @@ class TrafficMonitor:
         self.monitoring = False
         self.monitor_thread = None
         
-        # Statistics tracking
         self.stats = {
             'active_flows': 0,
             'total_packets': 0,
@@ -38,12 +36,10 @@ class TrafficMonitor:
             'last_update': time.time()
         }
         
-        # Event log (in-memory, last 100 events)
         self.event_log = deque(maxlen=100)
     
     def start_monitoring(self, mode: str = 'simulation', interface: str = None, 
                         pcap_file: str = None):
-        """Start traffic monitoring"""
         if self.monitoring:
             return
         
@@ -51,7 +47,7 @@ class TrafficMonitor:
         
         if mode == 'live':
             if not interface:
-                interface = "Wi-Fi"  # Default
+                interface = "Wi-Fi"
             self.monitor_thread = threading.Thread(
                 target=self._start_live_capture,
                 args=(interface,),
@@ -59,7 +55,7 @@ class TrafficMonitor:
             )
         elif mode == 'simulation':
             if not pcap_file:
-                pcap_file = "pcaps/synflood.pcap"  # Default
+                pcap_file = "pcaps/synflood.pcap"
             self.monitor_thread = threading.Thread(
                 target=self._start_simulation,
                 args=(pcap_file,),
@@ -68,27 +64,21 @@ class TrafficMonitor:
         
         self.monitor_thread.start()
         
-        # Start stats collection thread
         stats_thread = threading.Thread(target=self._collect_stats, daemon=True)
         stats_thread.start()
     
     def stop_monitoring(self):
-        """Stop traffic monitoring"""
         self.monitoring = False
     
     def _start_live_capture(self, interface: str):
-        """Start live packet capture"""
         print(f"🟢 Starting live capture on {interface}")
         
-        # Custom packet handler that integrates with our system
         def packet_handler(packet):
             if not self.monitoring:
-                return False  # Signal to stop
-            
+                return False
             self._process_packet(packet)
-            return None  # Continue sniffing
+            return None
         
-        # Start sniffing (this will block)
         try:
             from scapy.all import sniff
             sniff(iface=interface, prn=packet_handler, store=False, stop_filter=lambda x: not self.monitoring)
@@ -97,25 +87,23 @@ class TrafficMonitor:
             self.monitoring = False
     
     def _start_simulation(self, pcap_file: str):
-        """Start PCAP replay simulation"""
         print(f"🟣 Starting simulation: {pcap_file}")
         
         try:
             from scapy.all import rdpcap
             packets = rdpcap(pcap_file)
             last_ts = None
-            speed = 1.0  # Replay speed multiplier
+            speed = 1.0
             
             for packet in packets:
                 if not self.monitoring:
                     break
                 
-                # Handle timing
                 if hasattr(packet, "time"):
                     ts = float(packet.time)
                     if last_ts is not None:
                         delay = (ts - last_ts) / speed
-                        if delay > 0 and delay < 1.0:  # Cap delay at 1 second
+                        if 0 < delay < 1.0:
                             time.sleep(delay)
                     last_ts = ts
                 
@@ -128,14 +116,17 @@ class TrafficMonitor:
             self.monitoring = False
     
     def _process_packet(self, packet):
-        """Process a single packet"""
         try:
             from scapy.all import IP, TCP, UDP
             
             if IP not in packet:
                 return
             
-            # Extract packet info
+            ip_layer = packet[IP]
+            src_ip = ip_layer.src
+            dst_ip = ip_layer.dst
+
+            # Extract transport layer safely
             if TCP in packet:
                 proto = "TCP"
                 sport = packet[TCP].sport
@@ -145,54 +136,46 @@ class TrafficMonitor:
                 sport = packet[UDP].sport
                 dport = packet[UDP].dport
             else:
-                return
-            
+                return  # Ignore non-TCP/UDP
+
             pkt_data = {
-                "ip": {
-                    "src": packet[IP].src,
-                    "dst": packet[IP].dst
-                },
+                "ip": {"src": src_ip, "dst": dst_ip},
                 "sport": sport,
                 "dport": dport,
                 "proto": proto
             }
             
-            # Update flow
             key = flow_key(pkt_data)
+            if key is None:
+                return
+            
             update_flow(key, len(packet))
             
-            # Update statistics
             self.stats['total_packets'] += 1
             self.stats['total_bytes'] += len(packet)
             self.stats['protocol_distribution'][proto] += 1
             
-            # Handle expired flows
             expired = expire_flows()
             for flow in expired:
                 self._process_expired_flow(flow)
         
         except Exception as e:
-            print(f"Packet processing error: {e}")
+            # Silently skip malformed packets
+            pass
     
     def _process_expired_flow(self, flow: Dict):
-        """Process an expired flow through detection"""
-        # Update aggregate
         update_aggregate(flow)
         aggregate_info = get_aggregate(flow['dst_ip'])
         
-        # Run detection
         result = self.detection_service.process_flow(flow, aggregate_info)
         
-        # Update statistics
         self.stats['threat_probability'] = result['threat_score']
         self.stats['ddos_probability'] = result['ddos_score']
         self.stats['network_status'] = result['state']
         
-        # Log event
         self._log_event(result)
     
     def _log_event(self, result: Dict):
-        """Log detection event"""
         event = {
             'timestamp': datetime.now().isoformat(),
             'state': result['state'],
@@ -206,37 +189,33 @@ class TrafficMonitor:
         self.event_log.append(event)
     
     def _collect_stats(self):
-        """Periodically collect and save statistics"""
         while self.monitoring:
             try:
-                # Update active flows count
                 self.stats['active_flows'] = len(flows)
                 
-                # Save to database
-                self.db.save_traffic_stats(
-                    active_flows=self.stats['active_flows'],
-                    total_packets=self.stats['total_packets'],
-                    total_bytes=self.stats['total_bytes'],
-                    threat_prob=self.stats['threat_probability'],
-                    ddos_prob=self.stats['ddos_probability'],
-                    network_status=self.stats['network_status'],
-                    protocol_dist=dict(self.stats['protocol_distribution'])
-                )
+                try:
+                    self.db.save_traffic_stats(
+                        active_flows=self.stats['active_flows'],
+                        total_packets=self.stats['total_packets'],
+                        total_bytes=self.stats['total_bytes'],
+                        threat_prob=float(self.stats['threat_probability']),
+                        ddos_prob=float(self.stats['ddos_probability']),
+                        network_status=self.stats['network_status'],
+                        protocol_dist=dict(self.stats['protocol_distribution'])
+                    )
+                except Exception as e:
+                    print(f"Failed to save stats to DB: {e}")
                 
                 self.stats['last_update'] = time.time()
                 
-                # Sleep for 5 seconds
                 time.sleep(5)
             except Exception as e:
                 print(f"Stats collection error: {e}")
                 time.sleep(5)
     
     def get_stats(self) -> Dict:
-        """Get current statistics"""
         self.stats['active_flows'] = len(flows)
         return self.stats.copy()
     
     def get_event_log(self, limit: int = 50) -> List[Dict]:
-        """Get recent event log"""
         return list(self.event_log)[-limit:]
-

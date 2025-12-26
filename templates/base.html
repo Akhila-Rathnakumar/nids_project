@@ -15,7 +15,7 @@
                 <h1>🛡️ NIDS</h1>
             </div>
             <div class="nav-links">
-                <a href="{{ url_for('index') }}">Dashboard</a>
+                <a href="{{ url_for('dashboard') }}">Dashboard</a>
                 {% if session.get('admin_logged_in') %}
                     <a href="{{ url_for('admin_panel') }}">Admin Panel</a>
                     <a href="{{ url_for('admin_logout') }}">Logout</a>
@@ -31,10 +31,9 @@
     </main>
     
     <footer class="footer">
-        <p>&copy; 2024 Network Intrusion Detection System. All rights reserved.</p>
+        <p>&copy; 2025 Network Intrusion Detection System. All rights reserved.</p>
     </footer>
     
     {% block scripts %}{% endblock %}
 </body>
 </html>
-

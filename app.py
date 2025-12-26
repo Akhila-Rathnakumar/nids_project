@@ -57,7 +57,12 @@ def login_required(f):
 # =========================
 
 @app.route('/')
-def index():
+def landing():
+    """Landing page - Welcome to NIDS"""
+    return render_template('landing.html')
+
+@app.route('/dashboard')
+def dashboard():
     """Main dashboard (public view)"""
     return render_template('dashboard.html')
 
@@ -428,28 +433,25 @@ if __name__ == '__main__':
     print("=" * 50)
     
     # Auto-open browser after a short delay
+        # Auto-open browser ONLY ONCE
+        # Auto-open browser ONLY ONCE (safe with reloader)
+        # Auto-open browser ONLY ONCE (safe with Flask reloader)
     def open_browser():
-        time.sleep(1.5)  # Wait for server to start
-        url = "http://localhost:5000"
-        print(f"🌐 Opening browser: {url}")
-        webbrowser.open(url)
-    
-    browser_thread = threading.Thread(target=open_browser)
-    browser_thread.daemon = True
-    browser_thread.start()
-    
-    # Start monitoring in simulation mode by default
-    detection_mode = db.get_setting('detection_mode', 'simulation') if db.connection else 'simulation'
-    if detection_mode == 'simulation':
-        pcap_file = 'pcaps/synflood.pcap'
-        if os.path.exists(pcap_file):
-            print(f"🟣 Auto-starting simulation mode with {pcap_file}")
-            traffic_monitor.start_monitoring(mode='simulation', pcap_file=pcap_file)
-        else:
-            print("⚠️ PCAP file not found. Start monitoring manually from dashboard.")
-    elif detection_mode == 'live':
-        interface = "Wi-Fi"
-        print(f"🟢 Auto-starting live mode on {interface}")
-        traffic_monitor.start_monitoring(mode='live', interface=interface)
-    
+        time.sleep(2)
+        url = "http://127.0.0.1:5000/"
+        try:
+            import webbrowser
+            webbrowser.open_new_tab(url)
+            print(f"🌐 Browser opened: {url}")
+        except Exception as e:
+            print(f"Failed to open browser: {e}")
+
+    # This environment variable is ONLY set in the actual running process
+    # (not in the reloader parent process when debug=True)
+    import os
+    if os.environ.get('WERKZEUG_RUN_MAIN') == 'true':
+        browser_thread = threading.Thread(target=open_browser, daemon=True)
+        browser_thread.start()
+
+    print("ℹ️  Monitoring is NOT auto-started. Use the dashboard to start it manually.")
     app.run(host='0.0.0.0', port=5000, debug=True, threaded=True)

@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI-NIDS | Network Intrusion Detection</title>
+
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <script src="https://cdn.jsdelivr.net/npm/particles.js@2.0.0/particles.min.js"></script>
+
+    <style>
+        /* --- CSS VARIABLES (THEMING) --- */
+        :root {
+            /* Dark Mode (Default) */
+            --bg-gradient: radial-gradient(circle at center, #1e293b 0%, #020617 100%);
+            --text-primary: #f1f5f9;
+            --text-secondary: #94a3b8;
+            --accent: #00f2ff; /* Cyber Cyan */
+            --accent-glow: rgba(0, 242, 255, 0.5);
+            --card-bg: rgba(15, 23, 42, 0.6);
+            --card-border: rgba(255, 255, 255, 0.1);
+            --btn-text: #020617;
+            --section-bg: transparent;
+        }
+
+        /* Light Mode Overrides */
+        body.light-mode {
+            --bg-gradient: linear-gradient(135deg, #f0f9ff 0%, #cbebff 100%);
+            --text-primary: #0f172a;
+            --text-secondary: #475569;
+            --accent: #0284c7; /* Deep Blue */
+            --accent-glow: rgba(2, 132, 199, 0.3);
+            --card-bg: rgba(255, 255, 255, 0.7);
+            --card-border: rgba(0, 0, 0, 0.1);
+            --btn-text: #ffffff;
+            --section-bg: rgba(255,255,255,0.5);
+        }
+
+        /* --- GLOBAL RESET --- */
+        * { margin: 0; padding: 0; box-sizing: border-box; scroll-behavior: smooth; }
+
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            color: var(--text-primary);
+            background: var(--bg-gradient);
+            overflow-x: hidden;
+            transition: background 0.5s ease, color 0.5s ease;
+        }
+
+        h1, h2, h3 { font-family: 'Orbitron', sans-serif; }
+        a { text-decoration: none; }
+
+        /* --- UTILITIES --- */
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 0 2rem;
+            position: relative;
+            z-index: 2;
+        }
+
+        .section-title {
+            font-size: 2.5rem;
+            text-align: center;
+            margin-bottom: 1rem;
+            background: linear-gradient(90deg, var(--accent), #a855f7);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .section-subtitle {
+            text-align: center;
+            color: var(--text-secondary);
+            margin-bottom: 4rem;
+            font-size: 1.1rem;
+        }
+
+        /* --- THEME TOGGLE BUTTON --- */
+        .theme-switch {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 1000;
+            background: var(--card-bg);
+            border: 1px solid var(--accent);
+            color: var(--text-primary);
+            padding: 10px 15px;
+            border-radius: 50px;
+            cursor: pointer;
+            backdrop-filter: blur(10px);
+            transition: 0.3s;
+            box-shadow: 0 0 15px var(--accent-glow);
+        }
+        .theme-switch:hover { transform: scale(1.1); }
+
+        /* --- PARTICLES BACKGROUND --- */
+        #particles-js {
+            position: fixed;
+            width: 100%;
+            height: 100%;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+
+        /* --- HERO SECTION --- */
+        .hero {
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            position: relative;
+            z-index: 2;
+        }
+
+        .hero-content {
+            background: var(--card-bg);
+            padding: 3rem;
+            border-radius: 20px;
+            border: 1px solid var(--card-border);
+            backdrop-filter: blur(12px);
+            box-shadow: 0 20px 50px rgba(0,0,0,0.2);
+            animation: fadeIn Up 1s ease;
+            max-width: 800px;
+        }
+
+        .hero h1 {
+            font-size: 3.5rem;
+            line-height: 1.2;
+            margin-bottom: 1rem;
+        }
+
+        .hero p {
+            font-size: 1.25rem;
+            color: var(--text-secondary);
+            margin-bottom: 2.5rem;
+        }
+
+        .btn-group { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
+
+        .btn {
+            padding: 1rem 2.5rem;
+            border-radius: 50px;
+            font-weight: 700;
+            text-transform: uppercase;
+            font-family: 'Orbitron', sans-serif;
+            letter-spacing: 1px;
+            transition: 0.3s;
+            cursor: pointer;
+        }
+
+        .btn-primary {
+            background: var(--accent);
+            color: var(--btn-text);
+            border: none;
+            box-shadow: 0 0 20px var(--accent-glow);
+        }
+
+        .btn-primary:hover { transform: translateY(-3px); box-shadow: 0 0 40px var(--accent-glow); }
+
+        .btn-outline {
+            background: transparent;
+            color: var(--text-primary);
+            border: 2px solid var(--accent);
+        }
+
+        .btn-outline:hover { background: var(--accent); color: var(--btn-text); }
+
+        /* --- SECTIONS GENERAL --- */
+        section {
+            padding: 5rem 0;
+            position: relative;
+            z-index: 2;
+        }
+
+        /* --- CARDS GRID --- */
+        .grid-3 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 2rem;
+        }
+
+        .feature-card {
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            padding: 2rem;
+            border-radius: 16px;
+            backdrop-filter: blur(5px);
+            transition: 0.3s;
+        }
+
+        .feature-card:hover {
+            transform: translateY(-10px);
+            border-color: var(--accent);
+            box-shadow: 0 10px 30px -10px rgba(0,0,0,0.3);
+        }
+
+        .feature-icon {
+            font-size: 2rem;
+            color: var(--accent);
+            margin-bottom: 1rem;
+        }
+
+        .feature-title { font-size: 1.2rem; font-weight: 700; margin-bottom: 0.5rem; }
+        .feature-desc { color: var(--text-secondary); font-size: 0.95rem; line-height: 1.6; }
+
+        /* --- HOW IT WORKS (Timeline) --- */
+        .step-list {
+            list-style: none;
+            border-left: 2px solid var(--accent);
+            padding-left: 2rem;
+            margin-left: 1rem;
+        }
+
+        .step-item {
+            position: relative;
+            margin-bottom: 2rem;
+        }
+
+        .step-item::before {
+            content: '';
+            position: absolute;
+            left: -2.6rem;
+            top: 5px;
+            width: 1rem;
+            height: 1rem;
+            background: var(--accent);
+            border-radius: 50%;
+            box-shadow: 0 0 10px var(--accent);
+        }
+
+        /* --- TECH STACK --- */
+        .tech-grid {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 1.5rem;
+        }
+
+        .tech-badge {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.8rem 1.5rem;
+            background: var(--card-bg);
+            border: 1px solid var(--card-border);
+            border-radius: 12px;
+            font-weight: 600;
+        }
+        
+        /* --- DISCLAIMER BOX --- */
+        .disclaimer-box {
+            border-left: 4px solid #f59e0b; /* Amber warning color */
+            background: rgba(245, 158, 11, 0.1);
+            padding: 2rem;
+            margin-top: 2rem;
+            border-radius: 0 12px 12px 0;
+        }
+
+        /* --- FOOTER --- */
+        footer {
+            text-align: center;
+            padding: 3rem 0;
+            background: rgba(0,0,0,0.2);
+            color: var(--text-secondary);
+            font-size: 0.9rem;
+            border-top: 1px solid var(--card-border);
+        }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            .hero h1 { font-size: 2.2rem; }
+            .section-title { font-size: 2rem; }
+        }
+
+    </style>
+</head>
+<body class="dark-mode"> <button class="theme-switch" onclick="toggleTheme()">
+        <i class="fas fa-adjust"></i> <span id="theme-text">Switch Mode</span>
+    </button>
+
+    <div id="particles-js"></div>
+
+    <header class="hero">
+        <div class="hero-content container">
+            <h1>AI-Powered Network Intrusion Detection</h1>
+            <p>Real-time threat detection and DDoS prediction using advanced machine learning algorithms.</p>
+            <div class="btn-group">
+                <a href="{{ url_for('dashboard') }}" class="btn btn-primary">
+                    <i class="fas fa-shield-alt"></i> Login to Dashboard
+                </a>
+                <a href="#features" class="btn btn-outline">View Features</a>
+            </div>
+        </div>
+    </header>
+
+    <section id="about">
+        <div class="container">
+            <h2 class="section-title">Monitor. Detect. Protect.</h2>
+            <p class="section-subtitle" style="max-width: 800px; margin: 0 auto 3rem auto;">
+                This system continuously monitors network traffic, analyzes flows using machine learning models, 
+                detects malicious activity, predicts DDoS attacks, and alerts administrators in real time 
+                through interactive dashboards and email notifications.
+            </p>
+        </div>
+    </section>
+
+    <section id="features">
+        <div class="container">
+            <h2 class="section-title">Key Features</h2>
+            <div class="grid-3">
+                <div class="feature-card">
+                    <i class="fas fa-network-wired feature-icon"></i>
+                    <div class="feature-title">Real-time Monitoring</div>
+                    <div class="feature-desc">Continuous analysis of live network traffic packet flows.</div>
+                </div>
+                <div class="feature-card">
+                    <i class="fas fa-brain feature-icon"></i>
+                    <div class="feature-title">AI Threat Detection</div>
+                    <div class="feature-desc">Utilizes ML algorithms to identify zero-day threats and anomalies.</div>
+                </div>
+                <div class="feature-card">
+                    <i class="fas fa-chart-line feature-icon"></i>
+                    <div class="feature-title">DDoS Prediction</div>
+                    <div class="feature-desc">Two-stage prediction engine to catch volumetric attacks early.</div>
+                </div>
+                <div class="feature-card">
+                    <i class="fas fa-bell feature-icon"></i>
+                    <div class="feature-title">Smart Alerts</div>
+                    <div class="feature-desc">Instant Email alerts classified by severity (Low, Medium, High).</div>
+                </div>
+                <div class="feature-card">
+                    <i class="fas fa-history feature-icon"></i>
+                    <div class="feature-title">Attack Replay</div>
+                    <div class="feature-desc">Replay PCAP files to analyze past attacks and system responses.</div>
+                </div>
+                <div class="feature-card">
+                    <i class="fas fa-lock feature-icon"></i>
+                    <div class="feature-title">Secure Dashboard</div>
+                    <div class="feature-desc">Admin-only access with visualized metrics and historical logs.</div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section id="how-it-works">
+        <div class="container">
+            <h2 class="section-title">System Architecture</h2>
+            <div class="feature-card" style="max-width: 800px; margin: 0 auto;">
+                <ul class="step-list">
+                    <li class="step-item">
+                        <strong>Traffic Acquisition:</strong> Network traffic is captured live or replayed via PCAP.
+                    </li>
+                    <li class="step-item">
+                        <strong>Preprocessing:</strong> Packets are converted into statistical network flows.
+                    </li>
+                    <li class="step-item">
+                        <strong>Analysis:</strong> Scikit-learn models analyze flow features for anomalies.
+                    </li>
+                    <li class="step-item">
+                        <strong>Detection:</strong> System flags Threats and DDoS patterns.
+                    </li>
+                    <li class="step-item">
+                        <strong>Visualization & Alert:</strong> Results push to the dashboard and trigger SMTP emails.
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </section>
+
+    <section id="tech">
+        <div class="container">
+            <div class="grid-3">
+                <div style="grid-column: span 2;">
+                    <h3 style="margin-bottom: 1.5rem; color: var(--accent);">Why AI-Based NIDS?</h3>
+                    <div class="feature-card">
+                        <ul style="list-style: none; line-height: 2;">
+                            <li><i class="fas fa-check" style="color:var(--accent); margin-right:10px;"></i> Traditional rule-based IDS fail against new attacks</li>
+                            <li><i class="fas fa-check" style="color:var(--accent); margin-right:10px;"></i> AI models detect complex patterns and anomalies</li>
+                            <li><i class="fas fa-check" style="color:var(--accent); margin-right:10px;"></i> Significantly reduces false positives</li>
+                            <li><i class="fas fa-check" style="color:var(--accent); margin-right:10px;"></i> Scalable for modern network infrastructures</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div>
+                    <h3 style="margin-bottom: 1.5rem; color: var(--accent);">Tech Stack</h3>
+                    <div class="tech-grid" style="display:block;">
+                        <div class="tech-badge" style="margin-bottom:10px"><i class="fab fa-python"></i> Flask (Backend)</div>
+                        <div class="tech-badge" style="margin-bottom:10px"><i class="fas fa-robot"></i> Scikit-learn (ML)</div>
+                        <div class="tech-badge" style="margin-bottom:10px"><i class="fas fa-database"></i> MySQL</div>
+                        <div class="tech-badge" style="margin-bottom:10px"><i class="fab fa-js"></i> Chart.js</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section>
+        <div class="container">
+            <h2 class="section-title">Use Cases</h2>
+            <div class="tech-grid">
+                <div class="tech-badge">Enterprise Monitoring</div>
+                <div class="tech-badge">Cybersecurity Research</div>
+                <div class="tech-badge">SOC Training</div>
+                <div class="tech-badge">Academic Demo</div>
+            </div>
+        </div>
+    </section>
+
+    <section id="contact">
+        <div class="container">
+            <h2 class="section-title">About & Contact</h2>
+            <div class="feature-card">
+                <p>
+                    This project is developed as an <strong>academic and research-oriented system</strong> to demonstrate the use of machine learning in network security. 
+                    It focuses on ethical, offline, and controlled traffic analysis without performing real attacks.
+                </p>
+                <div class="disclaimer-box">
+                    <strong><i class="fas fa-exclamation-triangle"></i> Legal Disclaimer:</strong> 
+                    This tool is intended for educational purposes and authorized network defense testing only.
+                </div>
+                <hr style="border: 0; border-top: 1px solid var(--card-border); margin: 2rem 0;">
+                <div style="display: flex; gap: 2rem; justify-content: center; flex-wrap: wrap;">
+                    <a href="mailto:admin@nids-system.local" style="color: var(--text-primary);"><i class="fas fa-envelope"></i> admin@nids-system.local</a>
+                    <a href="#" style="color: var(--text-primary);"><i class="fab fa-github"></i> github.com/your-repo</a>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <footer>
+        <div class="container">
+            <p>© 2025 AI-Based NIDS Project | For Academic & Research Use Only</p>
+        </div>
+    </footer>
+
+    <script>
+        // --- THEME TOGGLE LOGIC ---
+        function toggleTheme() {
+            const body = document.body;
+            body.classList.toggle('light-mode');
+            
+            // Optional: Save preference
+            // localStorage.setItem('theme', body.classList.contains('light-mode') ? 'light' : 'dark');
+        }
+
+        // --- PARTICLES CONFIG ---
+        particlesJS("particles-js", {
+            "particles": {
+                "number": { "value": 80, "density": { "enable": true, "value_area": 800 } },
+                "color": { "value": "#00f2ff" }, /* Cyan particles work on both dark/light nicely */
+                "shape": { "type": "circle" },
+                "opacity": { "value": 0.5, "random": true },
+                "size": { "value": 3, "random": true },
+                "line_linked": {
+                    "enable": true,
+                    "distance": 150,
+                    "color": "#00f2ff",
+                    "opacity": 0.2,
+                    "width": 1
+                },
+                "move": {
+                    "enable": true,
+                    "speed": 2,
+                    "direction": "none",
+                    "random": false,
+                    "straight": false,
+                    "out_mode": "out"
+                }
+            },
+            "interactivity": {
+                "detect_on": "canvas",
+                "events": {
+                    "onhover": { "enable": true, "mode": "grab" },
+                    "onclick": { "enable": true, "mode": "push" },
+                    "resize": true
+                },
+                "modes": {
+                    "grab": { "distance": 140, "line_linked": { "opacity": 1 } }
+                }
+            },
+            "retina_detect": true
+        });
+    </script>
+</body>
+</html>

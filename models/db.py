@@ -27,8 +27,8 @@ class Database:
             'autocommit': True
         }
         self.connection = None
-        self.connection_warned = False  # Track if we've already warned about connection
-        self.connection_failed = False  # Track if connection has failed
+        self.connection_warned = False
+        self.connection_failed = False
     
     def connect(self, silent=False):
         """Establish database connection"""
@@ -39,7 +39,6 @@ class Database:
                 return True
         except Error as e:
             self.connection_failed = True
-            # Only print error if not silent and we haven't warned before
             if not silent and not self.connection_warned:
                 print(f"Database connection error: {e}")
                 print("The application will continue without database features.")
@@ -56,7 +55,6 @@ class Database:
         """Execute a query and optionally fetch results"""
         try:
             if not self.connection or not self.connection.is_connected():
-                # Try to connect silently if we've already warned
                 if not self.connect(silent=self.connection_warned):
                     return None if fetch else False
             
@@ -74,7 +72,6 @@ class Database:
                 cursor.close()
                 return True
         except Error as e:
-            # Only print query errors if connection was successful before
             if not self.connection_failed:
                 print(f"Query execution error: {e}")
             return None
@@ -91,7 +88,6 @@ class Database:
     
     def verify_admin_password(self, username: str, password: str) -> bool:
         """Verify admin password"""
-        # If database is not connected, allow default credentials for demo
         if not self.connection or not self.connection.is_connected():
             if username == 'admin' and password == 'admin123':
                 print("[DEMO MODE] Using default credentials (database not connected)")
@@ -100,27 +96,22 @@ class Database:
         
         admin = self.get_admin_by_username(username)
         if not admin:
-            # Fallback for demo: allow default admin if database not set up
             if username == 'admin' and password == 'admin123':
                 print("[DEMO MODE] Admin user not found in database, using default credentials")
                 return True
             return False
         
-        # For demo: if password is 'admin123', accept it (bypass bcrypt for default)
         if password == 'admin123' and admin['username'] == 'admin':
             return True
         
-        # Try bcrypt verification
         try:
             pwd_hash = admin['password_hash']
             if pwd_hash.startswith('$2b$') or pwd_hash.startswith('$2a$'):
                 return bcrypt.checkpw(password.encode('utf-8'), pwd_hash.encode('utf-8'))
             else:
-                # Fallback: simple comparison (not secure, for demo only)
                 return password == pwd_hash
         except Exception as e:
             print(f"Password verification error: {e}")
-            # Fallback for demo
             if username == 'admin' and password == 'admin123':
                 return True
             return False
@@ -147,8 +138,15 @@ class Database:
         params = (alert_type, severity, src_ip, dst_ip, threat_score, ddos_score,
                  flow_count, packet_count, byte_count, protocol, message)
         result = self.execute_query(query, params)
-        if self.connection and self.connection.is_connected():
-            return self.connection.lastrowid
+        if result:
+            try:
+                cursor = self.connection.cursor()
+                cursor.execute("SELECT LAST_INSERT_ID()")
+                last_id = cursor.fetchone()[0]
+                cursor.close()
+                return last_id
+            except:
+                return 0
         return 0
     
     def get_alerts(self, limit: int = 100, alert_type: str = None, 
@@ -198,8 +196,15 @@ class Database:
         params = (active_flows, total_packets, total_bytes, threat_prob, 
                  ddos_prob, network_status, json.dumps(protocol_dist))
         result = self.execute_query(query, params)
-        if self.connection and self.connection.is_connected():
-            return self.connection.lastrowid
+        if result:
+            try:
+                cursor = self.connection.cursor()
+                cursor.execute("SELECT LAST_INSERT_ID()")
+                last_id = cursor.fetchone()[0]
+                cursor.close()
+                return last_id
+            except:
+                return 0
         return 0
     
     def get_traffic_stats(self, minutes: int = 60) -> List[Dict]:
@@ -208,7 +213,6 @@ class Database:
                    WHERE timestamp >= DATE_SUB(NOW(), INTERVAL %s MINUTE)
                    ORDER BY timestamp ASC"""
         result = self.execute_query(query, (minutes,), fetch=True) or []
-        # Parse JSON protocol_distribution
         for stat in result:
             if stat.get('protocol_distribution'):
                 try:
@@ -283,11 +287,9 @@ class Database:
         if not state:
             return True, None
         
-        # If state is not active, we can send alert
         if not state['is_active']:
             return True, None
         
-        # Check cooldown
         cooldown = state.get('cooldown_seconds', 60)
         last_alert = state.get('last_alert_time')
         
@@ -304,4 +306,3 @@ class Database:
                 return False, f"Cooldown active: {int(cooldown - elapsed)}s remaining"
         
         return True, None
-

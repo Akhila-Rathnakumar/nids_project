@@ -203,8 +203,13 @@ async function updateDashboard() {
 function updateStatusCards(data) {
     document.getElementById('networkStatus').textContent = data.network_status;
     document.getElementById('activeFlows').textContent = data.active_flows || 0;
-    document.getElementById('threatScore').textContent = (data.threat_score || 0).toFixed(3);
-    document.getElementById('ddosRisk').textContent = (data.ddos_risk || 0).toFixed(3);
+    
+    // FIX: Parse float before calling toFixed
+    const threatScore = parseFloat(data.threat_score || 0);
+    const ddosRisk = parseFloat(data.ddos_risk || 0);
+
+    document.getElementById('threatScore').textContent = threatScore.toFixed(3);
+    document.getElementById('ddosRisk').textContent = ddosRisk.toFixed(3);
     
     // Update network status label
     const statusLabel = document.getElementById('networkStatusLabel');
@@ -224,17 +229,18 @@ function updateStatusIndicator(status) {
     const statusDot = document.getElementById('statusDot');
     const statusText = document.getElementById('statusText');
     
-    statusDot.className = 'status-dot';
-    
-    if (status === 'NORMAL') {
-        statusDot.classList.add('normal');
-        statusText.textContent = 'Normal';
-    } else if (status === 'THREAT') {
-        statusDot.classList.add('threat');
-        statusText.textContent = 'Threat Detected';
-    } else if (status === 'DDOS') {
-        statusDot.classList.add('ddos');
-        statusText.textContent = 'DDoS Attack';
+    if (statusDot) {
+        statusDot.className = 'status-dot';
+        if (status === 'NORMAL') {
+            statusDot.classList.add('normal');
+            if (statusText) statusText.textContent = 'Normal';
+        } else if (status === 'THREAT') {
+            statusDot.classList.add('threat');
+            if (statusText) statusText.textContent = 'Threat Detected';
+        } else if (status === 'DDOS') {
+            statusDot.classList.add('ddos');
+            if (statusText) statusText.textContent = 'DDoS Attack';
+        }
     }
 }
 
@@ -243,7 +249,6 @@ function updateStatusIndicator(status) {
  */
 function updateTrafficChart(data) {
     if (!data || !data.timestamps || data.timestamps.length === 0) {
-        // Show empty state or placeholder data
         trafficChart.data.labels = ['No data'];
         trafficChart.data.datasets[0].data = [0];
         trafficChart.data.datasets[1].data = [0];
@@ -258,7 +263,7 @@ function updateTrafficChart(data) {
     trafficChart.data.labels = data.timestamps.slice(startIdx);
     trafficChart.data.datasets[0].data = data.packets.slice(startIdx);
     trafficChart.data.datasets[1].data = data.bytes.slice(startIdx);
-    trafficChart.update('none'); // 'none' for smooth updates
+    trafficChart.update('none');
 }
 
 /**
@@ -266,7 +271,6 @@ function updateTrafficChart(data) {
  */
 function updateThreatChart(data) {
     if (!data || !data.threat_probability || data.threat_probability.length === 0) {
-        // Use timestamps from traffic data if available, otherwise show empty
         if (data && data.timestamps && data.timestamps.length > 0) {
             threatChart.data.labels = data.timestamps;
             threatChart.data.datasets[0].data = new Array(data.timestamps.length).fill(0);
@@ -291,15 +295,20 @@ function updateThreatChart(data) {
  */
 function updateProtocolChart(protocolDist) {
     if (!protocolDist || Object.keys(protocolDist).length === 0) {
-        // Show empty state
         protocolChart.data.labels = ['No data'];
         protocolChart.data.datasets[0].data = [1];
         protocolChart.update('none');
         return;
     }
     
-    const labels = Object.keys(protocolDist);
-    const values = Object.values(protocolDist);
+    // Handle stringified JSON from DB if necessary
+    let dist = protocolDist;
+    if (typeof protocolDist === 'string') {
+        try { dist = JSON.parse(protocolDist); } catch(e) {}
+    }
+
+    const labels = Object.keys(dist);
+    const values = Object.values(dist);
     
     protocolChart.data.labels = labels;
     protocolChart.data.datasets[0].data = values;
@@ -318,14 +327,25 @@ function updateAttackChart(alerts) {
         return;
     }
     
-    // Group alerts by timestamp
     const grouped = {};
     alerts.forEach(alert => {
-        const ts = alert.timestamp;
+        // Handle ISO timestamps or simple time strings
+        let ts = alert.created_at || alert.timestamp;
+        if (ts) {
+            try { ts = new Date(ts).toLocaleTimeString(); } catch(e) { ts = ts; }
+        } else {
+            ts = "Unknown";
+        }
+
         if (!grouped[ts]) {
             grouped[ts] = { DDOS: 0, THREAT: 0 };
         }
-        grouped[ts][alert.type]++;
+        
+        // Support both alert_type and type properties
+        const type = alert.alert_type || alert.type || 'THREAT';
+        if (grouped[ts][type] !== undefined) {
+             grouped[ts][type]++;
+        }
     });
     
     const labels = Object.keys(grouped).sort();
@@ -349,30 +369,25 @@ function updateEventLog(events) {
         return;
     }
     
-    // Reverse to show newest first
     const reversed = [...events].reverse();
     
     eventLog.innerHTML = reversed.map(event => {
-        const severityClass = event.severity || 'LOW';
+        const severityClass = (event.severity || 'LOW').toLowerCase();
         return `
             <div class="event-log-entry">
-                <span class="timestamp">${new Date(event.timestamp).toLocaleTimeString()}</span>
-                <span class="severity ${severityClass}">${severityClass}</span>
-                <span class="state">${event.state}</span>
-                <span class="details">${event.src_ip} → ${event.dst_ip} (${event.protocol})</span>
+                <span class="timestamp">${event.timestamp}</span>
+                <span class="severity ${severityClass}">${event.severity || 'INFO'}</span>
+                <span class="details">${event.message || event.details}</span>
             </div>
         `;
     }).join('');
 }
 
-// Also update protocol chart when stats are received
+// Override updateDashboard to also update protocol chart
 document.addEventListener('DOMContentLoaded', function() {
-    // Override updateDashboard to also update protocol chart
     const originalUpdate = updateDashboard;
     updateDashboard = async function() {
         await originalUpdate();
-        
-        // Get protocol distribution from stats
         try {
             const statsResponse = await fetch('/api/dashboard/stats');
             const statsData = await statsResponse.json();
@@ -389,18 +404,12 @@ document.addEventListener('DOMContentLoaded', function() {
  * Initialize monitoring controls
  */
 function initializeMonitorControls() {
-    // Set up button handlers
     const startBtn = document.getElementById('startMonitorBtn');
     const stopBtn = document.getElementById('stopMonitorBtn');
     
-    if (startBtn) {
-        startBtn.addEventListener('click', startMonitoring);
-    }
-    if (stopBtn) {
-        stopBtn.addEventListener('click', stopMonitoring);
-    }
+    if (startBtn) startBtn.addEventListener('click', startMonitoring);
+    if (stopBtn) stopBtn.addEventListener('click', stopMonitoring);
     
-    // Set up mode selection
     const modeRadios = document.getElementsByName('monitorMode');
     const simOptions = document.getElementById('simulationOptions');
     const liveOptions = document.getElementById('liveOptions');
@@ -419,10 +428,7 @@ function initializeMonitorControls() {
         }
     }
     
-    // Load initial status
     loadMonitorStatus();
-    
-    // Auto-refresh status every 5 seconds
     setInterval(loadMonitorStatus, 5000);
 }
 
@@ -451,7 +457,6 @@ async function loadMonitorStatus() {
  * Start monitoring
  */
 async function startMonitoring() {
-    // Get selected mode
     const modeRadios = document.getElementsByName('monitorMode');
     let mode = 'simulation';
     for (const radio of modeRadios) {
@@ -522,4 +527,3 @@ async function stopMonitoring() {
         alert('Error stopping monitoring: ' + error.message);
     }
 }
-

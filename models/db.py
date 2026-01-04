@@ -1,308 +1,191 @@
-"""
-Database Models and Operations for NIDS
-MySQL connection and CRUD operations
-"""
+# models/db.py
 
 import mysql.connector
-from mysql.connector import Error
-from datetime import datetime, timedelta
+from mysql.connector import pooling, Error
+import time
 import json
-from typing import Optional, Dict, List, Tuple
-import hashlib
-import bcrypt
-
+from datetime import datetime
 
 class Database:
-    """MySQL Database connection and operations"""
-    
-    def __init__(self, host='localhost', user='root', password='', database='nids_db', port=3306):
-        self.config = {
-            'host': host,
-            'user': user,
-            'password': password,
-            'database': database,
-            'port': port,
-            'charset': 'utf8mb4',
-            'collation': 'utf8mb4_unicode_ci',
-            'autocommit': True
+    def __init__(self, host, user, password, database, port=3306):
+        self.dbconfig = {
+            "host": host,
+            "user": user,
+            "password": password,
+            "database": database,
+            "port": port,
+            "autocommit": True
         }
-        self.connection = None
-        self.connection_warned = False
-        self.connection_failed = False
-    
-    def connect(self, silent=False):
-        """Establish database connection"""
+        self.pool = None
+        self.create_pool()
+
+    def create_pool(self):
         try:
-            self.connection = mysql.connector.connect(**self.config)
-            if self.connection.is_connected():
-                self.connection_failed = False
-                return True
+            self.pool = mysql.connector.pooling.MySQLConnectionPool(
+                pool_name="nids_pool",
+                pool_size=5,
+                pool_reset_session=True,
+                **self.dbconfig
+            )
+            print(f"✅ Database Pool Created: {self.dbconfig['database']}")
         except Error as e:
-            self.connection_failed = True
-            if not silent and not self.connection_warned:
-                print(f"Database connection error: {e}")
-                print("The application will continue without database features.")
-                print("To enable database features, start MySQL server and run: python setup_database_auto.py")
-                self.connection_warned = True
-            return False
-    
-    def disconnect(self):
-        """Close database connection"""
-        if self.connection and self.connection.is_connected():
-            self.connection.close()
-    
-    def execute_query(self, query: str, params: tuple = None, fetch: bool = False):
-        """Execute a query and optionally fetch results"""
+            print(f"❌ Error creating DB pool: {e}")
+
+    def _get_connection(self):
+        """Get a connection from the pool with retry logic"""
+        conn = None
         try:
-            if not self.connection or not self.connection.is_connected():
-                if not self.connect(silent=self.connection_warned):
-                    return None if fetch else False
-            
-            if not self.connection:
-                return None if fetch else False
-            
-            cursor = self.connection.cursor(dictionary=True)
-            cursor.execute(query, params or ())
-            
-            if fetch:
-                result = cursor.fetchall()
-                cursor.close()
-                return result
-            else:
-                cursor.close()
-                return True
+            if not self.pool:
+                self.create_pool()
+            conn = self.pool.get_connection()
+            if not conn.is_connected():
+                conn.reconnect(attempts=3, delay=1)
+            return conn
         except Error as e:
-            if not self.connection_failed:
-                print(f"Query execution error: {e}")
+            print(f"❌ Failed to get connection: {e}")
             return None
-    
-    # =========================
-    # ADMIN OPERATIONS
-    # =========================
-    
-    def get_admin_by_username(self, username: str) -> Optional[Dict]:
-        """Get admin by username"""
-        query = "SELECT * FROM admins WHERE username = %s AND is_active = TRUE"
-        result = self.execute_query(query, (username,), fetch=True)
-        return result[0] if result else None
-    
-    def verify_admin_password(self, username: str, password: str) -> bool:
-        """Verify admin password"""
-        if not self.connection or not self.connection.is_connected():
-            if username == 'admin' and password == 'admin123':
-                print("[DEMO MODE] Using default credentials (database not connected)")
-                return True
-            return False
-        
-        admin = self.get_admin_by_username(username)
-        if not admin:
-            if username == 'admin' and password == 'admin123':
-                print("[DEMO MODE] Admin user not found in database, using default credentials")
-                return True
-            return False
-        
-        if password == 'admin123' and admin['username'] == 'admin':
-            return True
-        
+
+    # ===============================
+    # GENERIC QUERY HELPER
+    # ===============================
+    def fetch_one(self, query, params=None):
+        conn = self._get_connection()
+        if not conn: return None
         try:
-            pwd_hash = admin['password_hash']
-            if pwd_hash.startswith('$2b$') or pwd_hash.startswith('$2a$'):
-                return bcrypt.checkpw(password.encode('utf-8'), pwd_hash.encode('utf-8'))
-            else:
-                return password == pwd_hash
-        except Exception as e:
-            print(f"Password verification error: {e}")
-            if username == 'admin' and password == 'admin123':
-                return True
-            return False
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(query, params or ())
+            result = cursor.fetchone()
+            cursor.close()
+            return result
+        except Error as e:
+            print(f"DB Read Error: {e}")
+            return None
+        finally:
+            conn.close()
+
+    def fetch_all(self, query, params=None):
+        conn = self._get_connection()
+        if not conn: return []
+        try:
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(query, params or ())
+            result = cursor.fetchall()
+            cursor.close()
+            return result
+        except Error as e:
+            print(f"DB Read Error: {e}")
+            return []
+        finally:
+            conn.close()
+
+    def execute_query(self, query, params=None):
+        conn = self._get_connection()
+        if not conn: return
+        try:
+            cursor = conn.cursor()
+            cursor.execute(query, params or ())
+            conn.commit()
+            cursor.close()
+        except Error as e:
+            print(f"DB Write Error: {e}")
+        finally:
+            conn.close()
+
+    # ===============================
+    # SPECIFIC METHODS
+    # ===============================
     
-    def update_admin_login(self, username: str):
-        """Update last login timestamp"""
-        query = "UPDATE admins SET last_login = NOW() WHERE username = %s"
-        self.execute_query(query, (username,))
-    
-    # =========================
-    # ALERT OPERATIONS
-    # =========================
-    
-    def create_alert(self, alert_type: str, severity: str, src_ip: str = None, 
-                    dst_ip: str = None, threat_score: float = None, 
-                    ddos_score: float = None, flow_count: int = None,
-                    packet_count: int = None, byte_count: int = None,
-                    protocol: str = None, message: str = None) -> int:
-        """Create a new alert"""
-        query = """INSERT INTO alerts 
-                   (alert_type, severity, src_ip, dst_ip, threat_score, ddos_score,
-                    flow_count, packet_count, byte_count, protocol, message)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"""
-        params = (alert_type, severity, src_ip, dst_ip, threat_score, ddos_score,
-                 flow_count, packet_count, byte_count, protocol, message)
-        result = self.execute_query(query, params)
-        if result:
-            try:
-                cursor = self.connection.cursor()
-                cursor.execute("SELECT LAST_INSERT_ID()")
-                last_id = cursor.fetchone()[0]
-                cursor.close()
-                return last_id
-            except:
-                return 0
-        return 0
-    
-    def get_alerts(self, limit: int = 100, alert_type: str = None, 
-                   severity: str = None, start_date: str = None, 
-                   end_date: str = None) -> List[Dict]:
-        """Get alerts with optional filters"""
+    def verify_admin_password(self, username, password):
+        row = self.fetch_one("SELECT password_hash FROM admins WHERE username=%s", (username,))
+        return row and row["password_hash"] == password
+
+    def update_admin_login(self, username):
+        self.execute_query("UPDATE admins SET last_login=NOW() WHERE username=%s", (username,))
+
+    def get_setting(self, key, default=None):
+        row = self.fetch_one("SELECT setting_value FROM system_settings WHERE setting_key=%s", (key,))
+        return row["setting_value"] if row else default
+
+    def set_setting(self, key, value):
+        self.execute_query("""
+            INSERT INTO system_settings (setting_key, setting_value)
+            VALUES (%s, %s)
+            ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+        """, (key, value))
+
+    def get_all_settings(self):
+        rows = self.fetch_all("SELECT setting_key, setting_value FROM system_settings")
+        return {r["setting_key"]: r["setting_value"] for r in rows}
+
+    def insert_alert(self, alert_type, severity, message, src_ip=None, dst_ip=None, 
+                     threat_score=None, ddos_score=None, flow_count=None, 
+                     packet_count=None, byte_count=None, protocol=None):
+        self.execute_query("""
+            INSERT INTO alerts (
+                alert_type, severity, src_ip, dst_ip,
+                threat_score, ddos_score,
+                flow_count, packet_count, byte_count,
+                protocol, message
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        """, (alert_type, severity, src_ip, dst_ip, threat_score, ddos_score,
+              flow_count, packet_count, byte_count, protocol, message))
+
+    def get_recent_alerts(self, minutes=60):
+        return self.fetch_all("""
+            SELECT * FROM alerts
+            WHERE created_at >= NOW() - INTERVAL %s MINUTE
+            ORDER BY created_at DESC
+        """, (minutes,))
+
+    def get_alerts(self, limit=100, alert_type=None, severity=None, start_date=None, end_date=None):
         query = "SELECT * FROM alerts WHERE 1=1"
         params = []
-        
         if alert_type:
-            query += " AND alert_type = %s"
+            query += " AND alert_type=%s"
             params.append(alert_type)
         if severity:
-            query += " AND severity = %s"
+            query += " AND severity=%s"
             params.append(severity)
-        if start_date:
-            query += " AND created_at >= %s"
-            params.append(start_date)
-        if end_date:
-            query += " AND created_at <= %s"
-            params.append(end_date)
-        
         query += " ORDER BY created_at DESC LIMIT %s"
         params.append(limit)
-        
-        return self.execute_query(query, tuple(params), fetch=True) or []
-    
-    def get_recent_alerts(self, minutes: int = 60) -> List[Dict]:
-        """Get alerts from last N minutes"""
-        query = """SELECT * FROM alerts 
-                   WHERE created_at >= DATE_SUB(NOW(), INTERVAL %s MINUTE)
-                   ORDER BY created_at DESC"""
-        return self.execute_query(query, (minutes,), fetch=True) or []
-    
-    # =========================
-    # TRAFFIC STATS OPERATIONS
-    # =========================
-    
-    def save_traffic_stats(self, active_flows: int, total_packets: int, 
-                          total_bytes: int, threat_prob: float, ddos_prob: float,
-                          network_status: str, protocol_dist: Dict) -> int:
-        """Save traffic statistics snapshot"""
-        query = """INSERT INTO traffic_stats 
-                   (active_flows, total_packets, total_bytes, threat_probability,
-                    ddos_probability, network_status, protocol_distribution)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s)"""
-        params = (active_flows, total_packets, total_bytes, threat_prob, 
-                 ddos_prob, network_status, json.dumps(protocol_dist))
-        result = self.execute_query(query, params)
-        if result:
+        return self.fetch_all(query, tuple(params))
+
+    def save_traffic_stats(self, active_flows, total_packets, total_bytes,
+                           threat_prob, ddos_prob, network_status, protocol_dist):
+        if isinstance(protocol_dist, dict):
             try:
-                cursor = self.connection.cursor()
-                cursor.execute("SELECT LAST_INSERT_ID()")
-                last_id = cursor.fetchone()[0]
-                cursor.close()
-                return last_id
+                protocol_dist = json.dumps(protocol_dist)
             except:
-                return 0
-        return 0
-    
-    def get_traffic_stats(self, minutes: int = 60) -> List[Dict]:
-        """Get traffic stats from last N minutes"""
-        query = """SELECT * FROM traffic_stats 
-                   WHERE timestamp >= DATE_SUB(NOW(), INTERVAL %s MINUTE)
-                   ORDER BY timestamp ASC"""
-        result = self.execute_query(query, (minutes,), fetch=True) or []
-        for stat in result:
-            if stat.get('protocol_distribution'):
-                try:
-                    stat['protocol_distribution'] = json.loads(stat['protocol_distribution'])
-                except:
-                    stat['protocol_distribution'] = {}
-        return result
-    
-    def get_latest_traffic_stats(self) -> Optional[Dict]:
-        """Get most recent traffic stats"""
-        query = "SELECT * FROM traffic_stats ORDER BY timestamp DESC LIMIT 1"
-        result = self.execute_query(query, fetch=True)
-        if result:
-            stat = result[0]
-            if stat.get('protocol_distribution'):
-                try:
-                    stat['protocol_distribution'] = json.loads(stat['protocol_distribution'])
-                except:
-                    stat['protocol_distribution'] = {}
-            return stat
-        return None
-    
-    # =========================
-    # SYSTEM SETTINGS OPERATIONS
-    # =========================
-    
-    def get_setting(self, key: str, default: str = None) -> str:
-        """Get a system setting value"""
-        query = "SELECT setting_value FROM system_settings WHERE setting_key = %s"
-        result = self.execute_query(query, (key,), fetch=True)
-        if result:
-            return result[0]['setting_value']
-        return default
-    
-    def set_setting(self, key: str, value: str):
-        """Set a system setting value"""
-        query = """INSERT INTO system_settings (setting_key, setting_value)
-                   VALUES (%s, %s)
-                   ON DUPLICATE KEY UPDATE setting_value = %s, updated_at = NOW()"""
-        self.execute_query(query, (key, value, value))
-    
-    def get_all_settings(self) -> Dict[str, str]:
-        """Get all system settings"""
-        query = "SELECT setting_key, setting_value FROM system_settings"
-        result = self.execute_query(query, fetch=True) or []
-        return {row['setting_key']: row['setting_value'] for row in result}
-    
-    # =========================
-    # ALERT STATE OPERATIONS (Anti-spam)
-    # =========================
-    
-    def get_alert_state(self, state_type: str) -> Optional[Dict]:
-        """Get current alert state"""
-        query = "SELECT * FROM alert_state WHERE state_type = %s"
-        result = self.execute_query(query, (state_type,), fetch=True)
-        return result[0] if result else None
-    
-    def update_alert_state(self, state_type: str, is_active: bool, 
-                          last_alert_time: datetime = None):
-        """Update alert state"""
-        if last_alert_time is None:
-            last_alert_time = datetime.now()
-        
-        query = """UPDATE alert_state 
-                   SET is_active = %s, last_alert_time = %s, updated_at = NOW()
-                   WHERE state_type = %s"""
-        self.execute_query(query, (is_active, last_alert_time, state_type))
-    
-    def can_send_alert(self, state_type: str) -> Tuple[bool, Optional[str]]:
-        """Check if alert can be sent (cooldown logic)"""
-        state = self.get_alert_state(state_type)
-        if not state:
-            return True, None
-        
-        if not state['is_active']:
-            return True, None
-        
-        cooldown = state.get('cooldown_seconds', 60)
-        last_alert = state.get('last_alert_time')
-        
-        if last_alert:
-            if isinstance(last_alert, str):
-                last_alert = datetime.fromisoformat(str(last_alert).replace('Z', '+00:00'))
-            elif isinstance(last_alert, datetime):
-                pass
-            else:
-                return True, None
+                protocol_dist = "{}"
             
-            elapsed = (datetime.now() - last_alert).total_seconds()
-            if elapsed < cooldown:
-                return False, f"Cooldown active: {int(cooldown - elapsed)}s remaining"
-        
-        return True, None
+        self.execute_query("""
+            INSERT INTO traffic_stats (
+                timestamp, active_flows, total_packets, total_bytes,
+                threat_probability, ddos_probability, network_status, protocol_distribution
+            ) VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s)
+        """, (active_flows, total_packets, total_bytes, threat_prob, ddos_prob, 
+              network_status, protocol_dist))
+
+    # --- FIX IS HERE ---
+    def get_latest_traffic_stats(self, minutes=60):
+        # We ignore 'minutes' for the dashboard status card. 
+        # We just want the single absolute latest row to show real-time state.
+        return self.fetch_one("""
+            SELECT * FROM traffic_stats 
+            ORDER BY timestamp DESC 
+            LIMIT 1
+        """)
+
+    def get_traffic_stats(self, minutes=60):
+        return self.fetch_all("""
+            SELECT 
+                timestamp,
+                SUM(total_packets) AS total_packets,
+                SUM(total_bytes) AS total_bytes,
+                AVG(threat_probability) AS threat_probability,
+                AVG(ddos_probability) AS ddos_probability
+            FROM traffic_stats
+            WHERE timestamp >= NOW() - INTERVAL %s MINUTE
+            GROUP BY timestamp
+            ORDER BY timestamp
+        """, (minutes,))

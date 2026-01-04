@@ -1,23 +1,18 @@
-
-
 # Virtual environments
 venv/
 env/
 nds_env/
+nds_venv/
 .venv/
 
-# =========================
 # Environment & Secrets
-# =========================
 .ndsenv
 .env.*
 *.env
 config.py
 secrets.py
+
+# Other files to ignore
 pcaps/*.pcap
-venv/
-env/
-nds_env/
-.venv/
 __pycache__/
 *.pyc

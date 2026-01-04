@@ -1,7 +1,7 @@
 import time
 import threading
-from collections import defaultdict, deque
-from scapy.all import sniff, IP, TCP, UDP, ICMP, rdpcap
+from collections import defaultdict, deque, Counter
+from scapy.all import sniff, IP, TCP, UDP, ICMP, rdpcap, Ether
 from flow_engine.flow_builder import flow_key, update_flow, expire_flows, flows
 from flow_engine.aggregator import update_aggregate, is_ddos_by_flow_count, reset_aggregates
 from inference.threat_inference import predict_threat
@@ -17,25 +17,30 @@ ENGINE_STATE = {
     "total_packets": 0,
     "total_bytes": 0,
     "active_flows": 0,
-    "protocol_distribution": {"TCP": 0, "UDP": 0, "ICMP": 0, "OTHER": 0}, # Added this
+    "protocol_distribution": {"TCP": 0, "UDP": 0, "ICMP": 0, "OTHER": 0},
+    "top_sources": {},
+    "target_ports": {},
+    "packet_sizes": {"small": 0, "medium": 0, "large": 0},
     "last_update": time.time()
 }
 EVENT_LOG = deque(maxlen=50)
-# Queue to pass alert objects to DB
-PENDING_ALERTS = deque() 
+PENDING_ALERTS = deque()
 
 # Global Metrics
 metrics = {
     "packets": 0,
     "bytes": 0,
-    "protocols": defaultdict(int) # Internal tracker
+    "protocols": defaultdict(int),
+    "src_ips": Counter(),
+    "dst_ports": Counter(),
+    "sizes": {"small": 0, "medium": 0, "large": 0}
 }
 
 PROTECTED_SUBNET = ipaddress.ip_network("10.216.146.0/24")
 stop_sniffing = threading.Event()
 
 # =========================
-# DETECTORS CONFIG
+# CONFIG
 # =========================
 SYN_WINDOW_SEC = 1.0; SYN_THRESHOLD = 50
 UDP_WINDOW_SEC = 1.0; UDP_THRESHOLD = 200
@@ -50,64 +55,62 @@ portscan_tracker = defaultdict(lambda: defaultdict(deque))
 bruteforce_tracker = defaultdict(lambda: deque())
 
 # =========================
-# STATE
+# STATE MANAGEMENT
 # =========================
 LOG_INTERVAL = 1.0
 current_state = "NORMAL"
 previous_state = "NORMAL"
 ddos_active = False
 last_state_log = 0.0
-last_normal_log = 0.0
+last_metrics_reset = time.time()
 ALERT_ESCALATION_WINDOW = 3.0
 DDOS_CONFIRM_COUNT = 3
 alert_history = defaultdict(lambda: deque())
 
 def update_engine_state():
-    """Sync global state to the dictionary frontend reads"""
-    global current_state, metrics
+    global current_state, metrics, last_metrics_reset
+    
     ENGINE_STATE["current_state"] = current_state
     ENGINE_STATE["total_packets"] = metrics["packets"]
     ENGINE_STATE["total_bytes"] = metrics["bytes"]
     ENGINE_STATE["active_flows"] = len(flows)
-    # Sync protocols
     ENGINE_STATE["protocol_distribution"] = dict(metrics["protocols"])
+    
+    ENGINE_STATE["top_sources"] = dict(metrics["src_ips"].most_common(5))
+    ENGINE_STATE["target_ports"] = dict(metrics["dst_ports"].most_common(5))
+    ENGINE_STATE["packet_sizes"] = dict(metrics["sizes"])
     ENGINE_STATE["last_update"] = time.time()
+    
+    # Reset per-second counters
+    now = time.time()
+    if now - last_metrics_reset >= 1.0:
+        metrics["src_ips"].clear()
+        metrics["dst_ports"].clear()
+        metrics["sizes"] = {"small": 0, "medium": 0, "large": 0}
+        last_metrics_reset = now
 
 def log_event(message, protocol="N/A", severity="INFO", alert_type=None, dst_ip=None):
-    """Log to memory AND queue for DB"""
     timestamp = time.strftime("%H:%M:%S")
-    
-    # 1. Frontend Log
     EVENT_LOG.append({
-        "timestamp": timestamp,
-        "message": message,
-        "protocol": protocol,
-        "severity": severity
+        "timestamp": timestamp, "message": message,
+        "protocol": protocol, "severity": severity
     })
-    
-    # 2. Database Queue (Only for important alerts)
     if severity in ["HIGH", "CRITICAL"] and alert_type:
         PENDING_ALERTS.append({
-            "alert_type": alert_type,
-            "severity": severity,
-            "message": message,
-            "dst_ip": dst_ip,
-            "protocol": protocol,
+            "alert_type": alert_type, "severity": severity, "message": message,
+            "dst_ip": dst_ip, "protocol": protocol,
             "threat_score": 1.0 if severity == "CRITICAL" else 0.8
         })
 
 def raise_alert(alert_type, dst_ip, protocol=None):
-    global current_state, ddos_active, last_state_log
-
+    global current_state, ddos_active
     now = time.time()
     if alert_type == "PORTSCAN" and protocol == "UDP": alert_type = "UDP_FLOOD"
 
     key = (alert_type, dst_ip)
-    q = alert_history[key]
-    q.append(now)
+    q = alert_history[key]; q.append(now)
     while q and (now - q[0]) > ALERT_ESCALATION_WINDOW: q.popleft()
 
-    # Log Warning
     log_event(f"{alert_type} targeting {dst_ip}", protocol or "TCP", "HIGH", alert_type, dst_ip)
 
     if current_state == "NORMAL":
@@ -122,11 +125,10 @@ def raise_alert(alert_type, dst_ip, protocol=None):
             ddos_active = True
             current_state = "DDOS"
             update_engine_state()
-            # Log Critical
             log_event(f"DDoS Attack Confirmed: {alert_type}", protocol or "TCP", "CRITICAL", "DDOS", dst_ip)
 
 def normal_state_heartbeat():
-    global last_normal_log, current_state, previous_state
+    global current_state, previous_state
     while not stop_sniffing.is_set():
         update_engine_state() 
         if current_state == "NORMAL" and previous_state != "NORMAL":
@@ -139,19 +141,32 @@ def normal_state_heartbeat():
 # PACKET HANDLER
 # =========================
 def packet_handler(packet):
-    if IP not in packet: return
+    # DEBUG PRINT: Show we touched a packet
+    # print(f"DEBUG: Checking packet... IP Layer? {IP in packet}")
 
+    if IP not in packet: 
+        return # Skip non-IP packets
+
+    # 1. Metrics & Counting
+    pkt_len = len(packet)
     metrics["packets"] += 1
-    metrics["bytes"] += len(packet)
+    metrics["bytes"] += pkt_len
+    
+    src = packet[IP].src
+    metrics["src_ips"][src] += 1
+    
+    if pkt_len < 64: metrics["sizes"]["small"] += 1
+    elif pkt_len < 1000: metrics["sizes"]["medium"] += 1
+    else: metrics["sizes"]["large"] += 1
 
     now = time.time()
     dst = packet[IP].dst
-    proto = "OTHER"
-    sport = 0; dport = 0
+    proto = "OTHER"; sport = 0; dport = 0
 
     if TCP in packet:
         proto = "TCP"; metrics["protocols"]["TCP"] += 1
         tcp = packet[TCP]; sport = tcp.sport; dport = tcp.dport
+        metrics["dst_ports"][f"TCP/{dport}"] += 1
         if tcp.flags == "S":
             q = syn_tracker[dst]; q.append(now)
             while q and (now - q[0]) > SYN_WINDOW_SEC: q.popleft()
@@ -160,6 +175,7 @@ def packet_handler(packet):
     elif UDP in packet:
         proto = "UDP"; metrics["protocols"]["UDP"] += 1
         udp = packet[UDP]; sport = udp.sport; dport = udp.dport
+        metrics["dst_ports"][f"UDP/{dport}"] += 1
         q = udp_tracker[dst]; q.append(now)
         while q and (now - q[0]) > UDP_WINDOW_SEC: q.popleft()
         if len(q) >= UDP_THRESHOLD: raise_alert("UDP", dst, "UDP")
@@ -173,16 +189,17 @@ def packet_handler(packet):
         metrics["protocols"]["OTHER"] += 1
 
     if proto in ["TCP", "UDP"] and sport >= 1024:
-        src = packet[IP].src; q = portscan_tracker[src][dst]; q.append((dport, now))
+        q = portscan_tracker[src][dst]; q.append((dport, now))
         while q and (now - q[0][1]) > PORTSCAN_WINDOW_SEC: q.popleft()
         if len({p for p, _ in q}) >= PORTSCAN_THRESHOLD: raise_alert("PORTSCAN", dst, proto)
 
-    pkt_data = {"ip": {"src": packet[IP].src, "dst": dst}, "sport": sport, "dport": dport, "proto": proto}
+    pkt_data = {"ip": {"src": src, "dst": dst}, "sport": sport, "dport": dport, "proto": proto}
     key = flow_key(pkt_data)
-    update_flow(key, len(packet))
+    update_flow(key, pkt_len)
 
-    expired = expire_flows()
-    for flow in expired: handle_expired_flow(flow)
+    if metrics["packets"] % 100 == 0:
+        expired = expire_flows()
+        for flow in expired: handle_expired_flow(flow)
 
 def handle_expired_flow(flow):
     global current_state, ddos_active, last_state_log
@@ -218,17 +235,26 @@ def periodic_expirer():
         for flow in expired: handle_expired_flow(flow)
         time.sleep(1)
 
+def smart_sleep(duration):
+    """Sleeps for duration but checks stop flag every 0.1s"""
+    slept = 0
+    while slept < duration:
+        if stop_sniffing.is_set(): return False
+        time.sleep(0.1); slept += 0.1
+    return True
+
 def start_sniffing(interface):
     print(f"🟢 Gateway capture started on interface: {interface}")
     ENGINE_STATE['running'] = True; stop_sniffing.clear()
     metrics["packets"] = 0; metrics["bytes"] = 0; metrics["protocols"].clear()
+    metrics["src_ips"].clear(); metrics["dst_ports"].clear()
     
     threading.Thread(target=periodic_expirer, daemon=True).start()
     threading.Thread(target=normal_state_heartbeat, daemon=True).start()
 
     while not stop_sniffing.is_set():
         try: sniff(iface=interface, prn=packet_handler, store=False, filter="ip", timeout=1)
-        except: time.sleep(1)
+        except: smart_sleep(1)
         
     ENGINE_STATE['running'] = False
     print("🛑 Live capture stopped")
@@ -238,23 +264,37 @@ def replay_pcap(pcap_file):
     ENGINE_STATE['running'] = True; stop_sniffing.clear()
     
     metrics["packets"] = 0; metrics["bytes"] = 0; metrics["protocols"].clear()
+    metrics["src_ips"].clear(); metrics["dst_ports"].clear()
     flows.clear(); reset_aggregates(); alert_history.clear(); EVENT_LOG.clear()
     current_state = "NORMAL"; ddos_active = False; update_engine_state()
 
     print(f"🟣 PCAP replay started: {pcap_file}")
     try:
         packets = rdpcap(pcap_file)
+        print(f"🟣 Loaded {len(packets)} packets. Starting replay loop...")
+        
         last_ts = None
+        count = 0
         for packet in packets:
-            if stop_sniffing.is_set(): break
+            if stop_sniffing.is_set(): print("🛑 Manual Stop"); break
+            
+            # Print every 50 packets to PROVE it's running
+            count += 1
+            if count % 50 == 0:
+                print(f"▶️ Replaying packet #{count}")
+
             if hasattr(packet, "time"):
                 ts = float(packet.time)
                 if last_ts is not None and (ts - last_ts) > 0:
-                    time.sleep(min(ts - last_ts, 1.0))
+                    if not smart_sleep(min(ts - last_ts, 2.0)): break
                 last_ts = ts
             packet_handler(packet)
+            
+            # Force update more often
             if metrics["packets"] % 10 == 0: update_engine_state()
-    except Exception as e: print(f"Error: {e}")
+            
+    except Exception as e: 
+        print(f"❌ Error reading PCAP: {e}")
         
     ENGINE_STATE['running'] = False
     print("🟣 PCAP replay finished")

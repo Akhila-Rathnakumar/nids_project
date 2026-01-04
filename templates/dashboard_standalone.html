@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NIDS Command Center</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        :root {
+            --bg: #f3f4f6; --card: #ffffff; --text: #1f2937; --text-muted: #6b7280;
+            --border: #e5e7eb; --primary: #2563eb; --danger: #ef4444; --warning: #f59e0b; --success: #10b981;
+            --shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
+        }
+        [data-theme="dark"] {
+            --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --text-muted: #94a3b8;
+            --border: #334155; --shadow: 0 4px 6px -1px rgba(0,0,0,0.5);
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); height: 100vh; overflow-y: auto; }
+
+        /* Navbar */
+        .navbar { display: flex; justify-content: space-between; align-items: center; padding: 1rem 2rem; background: var(--card); border-bottom: 1px solid var(--border); }
+        .brand { font-size: 1.5rem; font-weight: 700; color: var(--text); }
+        .highlight { color: var(--primary); }
+        .nav-controls { display: flex; gap: 1rem; align-items: center; }
+
+        /* Layout */
+        .grid { display: grid; gap: 1.5rem; padding: 2rem; grid-template-columns: 250px 1fr 1fr 1fr; max-width: 1600px; margin: 0 auto;
+                grid-template-areas: "ctrl kpi kpi kpi" "chart chart chart chart" "ana1 ana2 ana3 ana3" "logs logs logs logs"; }
+        
+        .card { background: var(--card); border-radius: 12px; padding: 1.5rem; box-shadow: var(--shadow); border: 1px solid var(--border); overflow: hidden; }
+        .card-header { margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem; color: var(--text-muted); font-weight: 600; text-transform: uppercase; font-size: 0.85rem; }
+
+        /* AREAS */
+        .controls { grid-area: ctrl; }
+        .kpi-container { grid-area: kpi; display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; }
+        .main-chart { grid-area: chart; height: 350px !important; max-height: 350px !important; display: flex; flex-direction: column; }
+        .logs-area { grid-area: logs; }
+
+        /* CONTROLS */
+        .input-group label { display: block; font-size: 0.85rem; margin-bottom: 0.3rem; color: var(--text-muted); }
+        .input-group select, .input-group input { width: 100%; padding: 0.7rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); margin-bottom: 1rem; }
+        .radio-group { display: flex; gap: 1rem; margin-bottom: 1rem; padding: 0.5rem; background: var(--bg); border-radius: 6px; border: 1px solid var(--border); }
+        .radio-group label { margin: 0; cursor: pointer; display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; }
+        
+        .btn { width: 100%; padding: 0.8rem; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; margin-bottom: 0.5rem; }
+        .btn-primary { background: var(--primary); color: white; }
+        .btn-danger { background: var(--danger); color: white; }
+        .btn-icon { background: none; border: 1px solid var(--border); color: var(--text); padding: 0.5rem; border-radius: 8px; cursor: pointer; }
+
+        /* KPI */
+        .kpi-card { background: var(--card); padding: 1.25rem; border-radius: 12px; border: 1px solid var(--border); display: flex; align-items: center; gap: 1rem; }
+        .icon { width: 45px; height: 45px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; background: rgba(59,130,246,0.1); color: var(--primary); }
+        .icon.red { background: rgba(239,68,68,0.1); color: var(--danger); }
+        .icon.orange { background: rgba(245,158,11,0.1); color: var(--warning); }
+        .kpi-info h2 { font-size: 1.6rem; font-weight: 700; margin:0;}
+
+        /* LOGS */
+        .log-box { height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.5rem; }
+        .log-entry { padding: 0.8rem; background: var(--bg); border-radius: 6px; border-left: 4px solid var(--text-muted); font-size: 0.9rem; }
+        .log-entry.high { border-left-color: var(--danger); background: rgba(239,68,68,0.1); }
+        
+        .chart-box { position: relative; width: 100%; flex-grow: 1; min-height: 0; overflow: hidden; }
+    </style>
+</head>
+<body>
+
+    <nav class="navbar">
+        <div class="brand"><i class="fa-solid fa-shield-halved"></i> NIDS <span class="highlight">Sentinel</span></div>
+        <div class="nav-controls">
+            <button id="themeToggle" class="btn-icon"><i class="fa-solid fa-moon"></i></button>
+            <a href="/admin/login" style="color:var(--text); text-decoration:none; border:1px solid var(--border); padding:0.5rem 1rem; border-radius:6px;">Admin</a>
+        </div>
+    </nav>
+
+    <main class="grid">
+        <section class="card controls">
+            <div class="card-header"><i class="fa-solid fa-sliders"></i> Configuration</div>
+            
+            <div class="radio-group">
+                <label><input type="radio" name="mode" value="simulation" checked> Simulation</label>
+                <label><input type="radio" name="mode" value="live"> Live</label>
+            </div>
+
+            <div id="simInputs" class="input-group">
+                <label>PCAP File Path</label>
+                <input type="text" id="pcapFile" list="pcapOptions" value="pcaps/synflood.pcap" placeholder="Enter path...">
+                <datalist id="pcapOptions">
+                    <option value="pcaps/synflood.pcap">
+                    <option value="pcaps/udpflood.pcap">
+                    <option value="pcaps/normal.pcap">
+                </datalist>
+            </div>
+
+            <div id="liveInputs" class="input-group" style="display:none;">
+                <label>Network Interface</label>
+                <input type="text" id="interface" placeholder="e.g. Wi-Fi, eth0">
+            </div>
+
+            <button id="startBtn" class="btn btn-primary">Start Monitor</button>
+            <button id="stopBtn" class="btn btn-danger">Stop</button>
+        </section>
+
+        <div class="kpi-container">
+            <div class="kpi-card" id="statusCard">
+                <div class="icon"><i class="fa-solid fa-heart-pulse"></i></div>
+                <div class="kpi-info"><small>Status</small><h2 id="netStatus">NORMAL</h2></div>
+            </div>
+            <div class="kpi-card">
+                <div class="icon blue"><i class="fa-solid fa-bolt"></i></div>
+                <div class="kpi-info"><small>Active Flows</small><h2 id="activeFlows">0</h2></div>
+            </div>
+            <div class="kpi-card">
+                <div class="icon orange"><i class="fa-solid fa-triangle-exclamation"></i></div>
+                <div class="kpi-info"><small>Threat Score</small><h2 id="threatScore">0.0</h2></div>
+            </div>
+            <div class="kpi-card">
+                <div class="icon red"><i class="fa-solid fa-biohazard"></i></div>
+                <div class="kpi-info"><small>DDoS Risk</small><h2 id="ddosRisk">0.0</h2></div>
+            </div>
+        </div>
+
+        <div class="card main-chart">
+            <div class="card-header"><i class="fa-solid fa-chart-area"></i> Traffic Volume</div>
+            <div class="chart-box">
+                <canvas id="trafficChart"></canvas>
+            </div>
+        </div>
+
+        <div class="card" style="height:300px; display:flex; flex-direction:column;">
+            <div class="card-header">Top Attackers</div>
+            <div class="chart-box"><canvas id="sourceChart"></canvas></div>
+        </div>
+        <div class="card" style="height:300px; display:flex; flex-direction:column;">
+            <div class="card-header">Target Ports</div>
+            <div class="chart-box"><canvas id="portChart"></canvas></div>
+        </div>
+        <div class="card" style="height:300px; display:flex; flex-direction:column;">
+            <div class="card-header">Packet Sizes</div>
+            <div class="chart-box"><canvas id="sizeChart"></canvas></div>
+        </div>
+
+        <div class="card logs-area">
+            <div class="card-header"><i class="fa-solid fa-list"></i> Live Events</div>
+            <div id="eventLog" class="log-box"><div>Waiting for events...</div></div>
+        </div>
+    </main>
+
+    <script>
+        let charts = {};
+        let isUpdating = false;
+
+        document.addEventListener('DOMContentLoaded', () => {
+            initTheme(); initCharts(); initControls();
+            loopDashboard();
+        });
+
+        async function loopDashboard() {
+            if (!isUpdating) {
+                isUpdating = true;
+                await updateDashboard();
+                isUpdating = false;
+            }
+            setTimeout(loopDashboard, 2000); 
+        }
+
+        function initCharts() {
+            Chart.defaults.responsive = true; 
+            Chart.defaults.maintainAspectRatio = false;
+            Chart.defaults.animation = false;
+
+            charts.traffic = new Chart(document.getElementById('trafficChart'), {
+                type: 'line', 
+                data: { labels: [], datasets: [{ label: 'Pkts/s', data: [], borderColor: '#3b82f6', fill: true, backgroundColor:'rgba(59,130,246,0.2)', tension: 0.1 }, { label: 'Bytes/s', data: [], borderColor: '#10b981', yAxisID: 'y1', tension: 0.1 }] },
+                options: { 
+                    scales: { y: { beginAtZero: true }, y1: { position: 'right', grid:{drawOnChartArea:false} } },
+                    elements: { point: { radius: 0 } }
+                }
+            });
+            charts.sources = new Chart(document.getElementById('sourceChart'), { type: 'bar', data: { labels: [], datasets: [{ label: 'Pkts', data: [], backgroundColor: '#ef4444' }] }, options: { indexAxis: 'y' } });
+            charts.ports = new Chart(document.getElementById('portChart'), { type: 'bar', data: { labels: [], datasets: [{ label: 'Hits', data: [], backgroundColor: '#f59e0b' }] } });
+            charts.sizes = new Chart(document.getElementById('sizeChart'), { type: 'doughnut', data: { labels: ['Small','Med','Large'], datasets: [{ data: [1,1,1], backgroundColor: ['#3b82f6','#a855f7','#ec4899'], borderWidth:0 }] }, options: { cutout:'70%' } });
+        }
+
+        async function updateDashboard() {
+            try {
+                // 1. Stats
+                const res = await fetch('/api/dashboard/stats'); const d = await res.json();
+                if(d.success) {
+                    document.getElementById('netStatus').innerText = d.data.network_status;
+                    document.getElementById('activeFlows').innerText = d.data.active_flows;
+                    document.getElementById('threatScore').innerText = parseFloat(d.data.threat_score||0).toFixed(2);
+                    document.getElementById('ddosRisk').innerText = parseFloat(d.data.ddos_risk||0).toFixed(2);
+                    document.getElementById('statusCard').style.borderLeft = d.data.network_status==='NORMAL' ? "5px solid #10b981" : "5px solid #ef4444";
+
+                    if (d.data.protocol_distribution) {
+                        const src = d.data.protocol_distribution.top_sources || {};
+                        charts.sources.data.labels = Object.keys(src); charts.sources.data.datasets[0].data = Object.values(src); charts.sources.update();
+
+                        const prt = d.data.protocol_distribution.target_ports || {};
+                        charts.ports.data.labels = Object.keys(prt); charts.ports.data.datasets[0].data = Object.values(prt); charts.ports.update();
+
+                        const sz = d.data.protocol_distribution.packet_sizes || {};
+                        charts.sizes.data.datasets[0].data = [sz.small||0, sz.medium||0, sz.large||0]; charts.sizes.update();
+                    }
+                }
+
+                // 2. Traffic
+                const trRes = await fetch('/api/dashboard/traffic?minutes=30'); const tr = await trRes.json();
+                if(tr.success && tr.data.timestamps && tr.data.timestamps.length > 0) {
+                    const limit = 20;
+                    const start = Math.max(0, tr.data.timestamps.length - limit);
+                    charts.traffic.data.labels = tr.data.timestamps.slice(start);
+                    charts.traffic.data.datasets[0].data = tr.data.packets.slice(start);
+                    charts.traffic.data.datasets[1].data = tr.data.bytes.slice(start);
+                    charts.traffic.update();
+                }
+
+                // 3. Logs
+                const lgRes = await fetch('/api/dashboard/events'); const lg = await lgRes.json();
+                if(lg.success && lg.data.length > 0) {
+                    document.getElementById('eventLog').innerHTML = lg.data.map(e => 
+                        `<div class="log-entry ${e.severity==='HIGH'?'high':e.severity==='MEDIUM'?'medium':'low'}">
+                            <strong>${e.message}</strong> <span style="float:right; opacity:0.7">${e.timestamp}</span>
+                        </div>`
+                    ).join('');
+                }
+            } catch(e) { console.error("Skip update", e); }
+        }
+
+        function initControls() {
+            document.querySelectorAll('input[name="mode"]').forEach(r => r.onchange = (e) => {
+                document.getElementById('simInputs').style.display = e.target.value==='simulation'?'block':'none';
+                document.getElementById('liveInputs').style.display = e.target.value==='live'?'block':'none';
+            });
+            document.getElementById('startBtn').onclick = async () => {
+                const mode = document.querySelector('input[name="mode"]:checked').value;
+                const body = { mode, pcap_file: document.getElementById('pcapFile').value, interface: document.getElementById('interface').value };
+                await fetch('/api/monitor/start', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
+                alert("Started");
+            };
+            document.getElementById('stopBtn').onclick = async () => { await fetch('/api/monitor/stop', { method:'POST' }); alert("Stopped"); };
+        }
+
+        function initTheme() {
+            const btn = document.getElementById('themeToggle');
+            const html = document.documentElement;
+            btn.onclick = () => {
+                const nxt = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+                html.setAttribute('data-theme', nxt);
+                btn.innerHTML = nxt === 'dark' ? '<i class="fa-solid fa-moon"></i>' : '<i class="fa-solid fa-sun"></i>';
+                Chart.defaults.color = nxt === 'dark' ? '#94a3b8' : '#4b5563';
+                Chart.defaults.borderColor = nxt === 'dark' ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)';
+                Object.values(charts).forEach(c => c.update());
+            }
+        }
+    </script>
+</body>
+</html>

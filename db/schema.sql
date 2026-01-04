@@ -19,12 +19,13 @@ CREATE TABLE IF NOT EXISTS admins (
 ) ENGINE=InnoDB;
 
 -- =========================
--- ALERTS TABLE
+-- ALERTS TABLE (UPDATED)
 -- =========================
+-- Changed ENUMs to VARCHAR to support all attack types (SYN, UDP, PORTSCAN, etc.)
 CREATE TABLE IF NOT EXISTS alerts (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    alert_type ENUM('THREAT', 'DDOS') NOT NULL,
-    severity ENUM('LOW', 'MEDIUM', 'HIGH') NOT NULL,
+    alert_type VARCHAR(50) NOT NULL, 
+    severity VARCHAR(20) NOT NULL,   
     src_ip VARCHAR(45),
     dst_ip VARCHAR(45),
     threat_score DECIMAL(5, 3),
@@ -41,8 +42,9 @@ CREATE TABLE IF NOT EXISTS alerts (
 ) ENGINE=InnoDB;
 
 -- =========================
--- TRAFFIC_STATS TABLE
+-- TRAFFIC_STATS TABLE (UPDATED)
 -- =========================
+-- Changed ENUM to VARCHAR for flexibility
 CREATE TABLE IF NOT EXISTS traffic_stats (
     id INT AUTO_INCREMENT PRIMARY KEY,
     timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -51,7 +53,7 @@ CREATE TABLE IF NOT EXISTS traffic_stats (
     total_bytes BIGINT DEFAULT 0,
     threat_probability DECIMAL(5, 3) DEFAULT 0.0,
     ddos_probability DECIMAL(5, 3) DEFAULT 0.0,
-    network_status ENUM('NORMAL', 'THREAT', 'DDOS') DEFAULT 'NORMAL',
+    network_status VARCHAR(20) DEFAULT 'NORMAL',
     protocol_distribution JSON,
     INDEX idx_timestamp (timestamp)
 ) ENGINE=InnoDB;
@@ -68,11 +70,11 @@ CREATE TABLE IF NOT EXISTS system_settings (
 ) ENGINE=InnoDB;
 
 -- =========================
--- ALERT_STATE TABLE (Prevents alert spam)
+-- ALERT_STATE TABLE
 -- =========================
 CREATE TABLE IF NOT EXISTS alert_state (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    state_type ENUM('NORMAL', 'THREAT', 'DDOS') NOT NULL,
+    state_type VARCHAR(20) NOT NULL,
     last_alert_time TIMESTAMP NULL,
     cooldown_seconds INT DEFAULT 60,
     is_active BOOLEAN DEFAULT FALSE,
@@ -84,14 +86,10 @@ CREATE TABLE IF NOT EXISTS alert_state (
 -- INITIAL DATA
 -- =========================
 
--- Default admin (password: admin123 - CHANGE IN PRODUCTION!)
--- For demo: password is stored as plain text (admin123)
--- In production, use proper bcrypt hashing
 INSERT INTO admins (username, email, password_hash) 
 VALUES ('admin', 'admin@nids.local', 'admin123')
 ON DUPLICATE KEY UPDATE username=username;
 
--- System settings defaults
 INSERT INTO system_settings (setting_key, setting_value) VALUES
     ('detection_mode', 'simulation'),
     ('email_enabled', 'true'),
@@ -105,10 +103,8 @@ INSERT INTO system_settings (setting_key, setting_value) VALUES
     ('alert_cooldown', '60')
 ON DUPLICATE KEY UPDATE setting_key=setting_key;
 
--- Initial alert states
 INSERT INTO alert_state (state_type, is_active) VALUES
     ('NORMAL', TRUE),
     ('THREAT', FALSE),
     ('DDOS', FALSE)
 ON DUPLICATE KEY UPDATE state_type=state_type;
-

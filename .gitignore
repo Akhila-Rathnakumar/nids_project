@@ -14,4 +14,4 @@ nds_env/
 *.env
 config.py
 secrets.py
-
+pcaps/*.pcap

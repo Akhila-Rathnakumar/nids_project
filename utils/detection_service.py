@@ -11,7 +11,6 @@ from inference.ddos_inference import predict_ddos
 from models.db import Database
 from utils.email_service import EmailService
 
-
 class DetectionService:
     """Two-stage ML detection with state management"""
     
@@ -22,8 +21,15 @@ class DetectionService:
         self.current_state = 'NORMAL'
         self.last_state_change = time.time()
         
-        threat_setting = self.db.get_setting('threat_threshold', '0.7') if self.db.connection else '0.7'
-        ddos_setting = self.db.get_setting('ddos_threshold', '0.5') if self.db.connection else '0.5'
+        # FIX: Removed "if self.db.connection" checks. 
+        # The db.get_setting() method now handles the pool automatically.
+        try:
+            threat_setting = self.db.get_setting('threat_threshold', '0.7')
+            ddos_setting = self.db.get_setting('ddos_threshold', '0.5')
+        except:
+            threat_setting = '0.7'
+            ddos_setting = '0.5'
+
         self.threat_threshold = float(threat_setting)
         self.ddos_threshold = float(ddos_setting)
         
@@ -35,7 +41,7 @@ class DetectionService:
         
         # STAGE 1: Threat Detection
         threat_score_raw = predict_threat(flow, return_score=True)
-        threat_score = float(threat_score_raw)  # ← Fixed: Convert NumPy float64 to Python float
+        threat_score = float(threat_score_raw)
         is_threat = threat_score >= self.threat_threshold
         
         if is_threat:
@@ -49,7 +55,7 @@ class DetectionService:
         
         if threat_active:
             ddos_prediction = predict_ddos(flow)
-            ddos_score = float(ddos_prediction)  # ← Fixed: Convert to Python float
+            ddos_score = float(ddos_prediction)
             
             if aggregate_info and aggregate_info.get('flow_count', 0) >= 50:
                 ddos_score = 1.0
@@ -62,7 +68,7 @@ class DetectionService:
         
         if state_changed:
             self._handle_state_change(self.current_state, new_state, flow, 
-                                     threat_score, ddos_score, aggregate_info)
+                                      threat_score, ddos_score, aggregate_info)
             self.current_state = new_state
             self.last_state_change = now
         
@@ -87,7 +93,7 @@ class DetectionService:
             return 'NORMAL'
     
     def _calculate_severity(self, threat_score: float, ddos_score: float,
-                           aggregate_info: Optional[Dict]) -> str:
+                            aggregate_info: Optional[Dict]) -> str:
         if ddos_score >= 0.8 or (aggregate_info and aggregate_info.get('flow_count', 0) >= 100):
             return 'HIGH'
         elif ddos_score >= 0.5 or threat_score >= 0.85:
@@ -98,10 +104,11 @@ class DetectionService:
             return 'LOW'
     
     def _handle_state_change(self, old_state: str, new_state: str, flow: Dict,
-                            threat_score: float, ddos_score: float,
-                            aggregate_info: Optional[Dict]):
+                             threat_score: float, ddos_score: float,
+                             aggregate_info: Optional[Dict]):
         if new_state == 'NORMAL':
-            self.email_service.send_state_clear(old_state)
+            if hasattr(self.email_service, 'send_state_clear'):
+                self.email_service.send_state_clear(old_state)
             return
         
         alert_type = 'DDOS' if new_state == 'DDOS' else 'THREAT'
@@ -119,24 +126,29 @@ class DetectionService:
             'message': f"State changed from {old_state} to {new_state}"
         }
         
-        alert_id = self.db.create_alert(
-            alert_type=alert_type,
-            severity=severity,
-            src_ip=details['src_ip'],
-            dst_ip=details['dst_ip'],
-            threat_score=threat_score,
-            ddos_score=ddos_score,
-            flow_count=details['flow_count'],
-            packet_count=details['packet_count'],
-            byte_count=details['byte_count'],
-            protocol=details['protocol'],
-            message=details['message']
-        )
+        # Use insert_alert (from fixed db.py) instead of create_alert
+        if hasattr(self.db, 'insert_alert'):
+            self.db.insert_alert(
+                alert_type=alert_type,
+                severity=severity,
+                src_ip=details['src_ip'],
+                dst_ip=details['dst_ip'],
+                threat_score=threat_score,
+                ddos_score=ddos_score,
+                flow_count=details['flow_count'],
+                packet_count=details['packet_count'],
+                byte_count=details['byte_count'],
+                protocol=details['protocol'],
+                message=details['message']
+            )
         
-        if alert_id:
+        # Email Alert
+        try:
             detection_mode = self.db.get_setting('detection_mode', 'simulation')
             if detection_mode == 'live':
                 self.email_service.send_alert(alert_type, severity, details)
+        except Exception as e:
+            print(f"Email Alert Trigger Error: {e}")
     
     def get_current_state(self) -> str:
         return self.current_state

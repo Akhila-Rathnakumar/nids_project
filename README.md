@@ -49,6 +49,8 @@ source nds_env/bin/activate
 
 ```bash
 pip install -r requirements.txt
+pip install python-dotenv
+
 ```
 
 ### 5. Setup MySQL Database

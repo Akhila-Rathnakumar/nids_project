@@ -12,10 +12,6 @@ FEATURE_ORDER = [
 
 def flow_to_features(flow):
     duration = flow["duration"]
-    
-    # Prevent division by zero
-    if duration <= 0:
-        duration = 0.001
 
     packet_rate = flow["packet_count"] / duration
     byte_rate = flow["byte_count"] / duration

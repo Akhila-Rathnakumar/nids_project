@@ -9,9 +9,15 @@ nds_env/
 # =========================
 # Environment & Secrets
 # =========================
-.env
+.ndsenv
 .env.*
 *.env
 config.py
 secrets.py
 pcaps/*.pcap
+venv/
+env/
+nds_env/
+.venv/
+__pycache__/
+*.pyc

@@ -17,10 +17,6 @@ def predict_ddos(flow):
     duration = flow["duration"]
     packet_count = flow["packet_count"]
     byte_count = flow["byte_count"]
-    
-    # Prevent division by zero
-    if duration <= 0:
-        duration = 0.001
 
     data = {
         "duration": duration,

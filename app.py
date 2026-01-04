@@ -1,6 +1,7 @@
 """
-Network Intrusion Detection System (NIDS) - Flask Web Application
-Complete implementation with dashboard, admin panel, and real-time monitoring
+Network Intrusion Detection System (NIDS) - Integrated Version
+Frontend: Dashboard & Admin Panel
+Backend: Gateway Sniffer & Flow Engine
 """
 
 from flask import Flask, render_template, request, jsonify, session, redirect, url_for, send_file
@@ -10,17 +11,28 @@ import io
 from datetime import datetime, timedelta
 import os
 import time
+import threading
+from dotenv import load_dotenv
 
+# --- IMPORTS FROM YOUR FRIEND'S BRAIN ---
+from capture.gateway_sniffer import start_sniffing, replay_pcap, stop_sniffing as signal_stop_sniffing
+
+# --- IMPORTS FROM YOUR FRONTEND SERVICES ---
 from models.db import Database
 from utils.email_service import EmailService
 from utils.detection_service import DetectionService
 from utils.traffic_monitor import TrafficMonitor
 
+load_dotenv()
+
 # =========================
-# FLASK APP INITIALIZATION
+# CONFIGURATION
 # =========================
 app = Flask(__name__)
 app.secret_key = os.environ.get('SECRET_KEY', 'nids-secret-key-change-in-production-2024')
+
+# Global variable to track the monitoring thread
+monitor_thread = None
 
 # =========================
 # DATABASE & SERVICES
@@ -33,13 +45,81 @@ db = Database(
     port=int(os.environ.get('DB_PORT', 3306))
 )
 
-# Connect to database first (will print warning if fails)
-db.connect()
+# NOTE: db.connect() REMOVED. The Pool handles this automatically.
 
-# Initialize services (they will handle database connection failures gracefully)
 email_service = EmailService(db)
 detection_service = DetectionService(db, email_service)
-traffic_monitor = TrafficMonitor(db, detection_service)
+traffic_monitor = TrafficMonitor(db, detection_service) 
+
+# =========================
+# INTEGRATION LOGIC (THE BRIDGE)
+# =========================
+
+def run_sniffer_thread(mode, interface, pcap_file):
+    """
+    Wrapper to run friend's logic in a background thread
+    """
+    print(f"🚀 Starting Engine in {mode} mode...")
+    
+    # Ensure the stop signal is cleared before starting
+    if hasattr(signal_stop_sniffing, 'clear'):
+        signal_stop_sniffing.clear()
+
+    if mode == 'live':
+        start_sniffing(interface)
+    elif mode == 'pcap':
+        replay_pcap(pcap_file)
+    elif mode == 'simulation':
+        # If you have a specific simulation file, use replay_pcap
+        replay_pcap(pcap_file)
+
+    print("🛑 Engine logic finished.")
+    # Stop the stats collector when the engine finishes
+    traffic_monitor.monitoring = False
+
+def safe_start_monitor(mode, interface, pcap_file):
+    """
+    Starts the thread if not already running
+    """
+    global monitor_thread
+    
+    # Check if thread is already alive
+    if monitor_thread and monitor_thread.is_alive():
+        print("⚠️ Monitor already running.")
+        return False
+
+    # 1. ENABLE STATS COLLECTION (This was missing!)
+    traffic_monitor.monitoring = True
+    stats_thread = threading.Thread(target=traffic_monitor._collect_stats, daemon=True)
+    stats_thread.start()
+    print("📊 Stats collector started.")
+    
+    # Update DB setting (Using pool check)
+    if db.pool:
+        db.set_setting('detection_mode', mode)
+
+    # 2. START THE BRAIN
+    monitor_thread = threading.Thread(
+        target=run_sniffer_thread, 
+        args=(mode, interface, pcap_file),
+        daemon=True
+    )
+    monitor_thread.start()
+    return True
+
+def safe_stop_monitor():
+    """
+    Stops the friend's logic
+    """
+    global monitor_thread
+    
+    # Trigger the stop event in friend's code
+    if hasattr(signal_stop_sniffing, 'set'):
+        signal_stop_sniffing.set()
+    
+    # Stop UI stats collection
+    traffic_monitor.monitoring = False
+    return True
 
 # =========================
 # AUTHENTICATION DECORATOR
@@ -53,85 +133,141 @@ def login_required(f):
     return decorated_function
 
 # =========================
-# ROUTES - PUBLIC
+# ROUTES - PUBLIC PAGES
 # =========================
 
 @app.route('/')
 def landing():
-    """Landing page - Welcome to NIDS"""
     return render_template('landing.html')
 
 @app.route('/dashboard')
 def dashboard():
-    """Main dashboard (public view)"""
-    return render_template('dashboard.html')
+    stats = traffic_monitor.get_stats()
+    events = traffic_monitor.get_event_log(limit=10)
+    return render_template('dashboard.html', stats=stats, events=events)
+
+# =========================
+# ROUTES - ADMIN
+# =========================
 
 @app.route('/admin/login', methods=['GET', 'POST'])
 def admin_login():
-    """Admin login page"""
     if request.method == 'POST':
         username = request.form.get('username')
         password = request.form.get('password')
         
-        # Verify password (works even if database is not connected)
         if db.verify_admin_password(username, password):
             session['admin_logged_in'] = True
             session['admin_username'] = username
-            # Try to update login timestamp (may fail if DB not connected)
             try:
                 db.update_admin_login(username)
             except Exception:
-                pass  # Ignore if database not available
+                pass
             return redirect(url_for('admin_panel'))
         else:
-            return render_template('admin_login.html', error='Invalid credentials. Use: admin / admin123')
+            return render_template('admin_login.html', error='Invalid credentials')
     
     return render_template('admin_login.html')
 
 @app.route('/admin/logout')
 def admin_logout():
-    """Admin logout"""
     session.clear()
     return redirect(url_for('admin_login'))
 
+@app.route('/admin')
+@login_required
+def admin_panel():
+    return render_template('admin_panel.html')
+
+@app.route('/admin/alerts')
+@login_required
+def admin_alerts():
+    return render_template('admin_alerts.html')
+
+@app.route('/admin/settings')
+@login_required
+def admin_settings():
+    settings = db.get_all_settings()
+    return render_template('admin_settings.html', settings=settings)
+
 # =========================
-# ROUTES - API ENDPOINTS
+# ROUTES - API (CONTROLLING THE BRAIN)
+# =========================
+
+@app.route('/api/monitor/start', methods=['POST'])
+@app.route('/api/admin/monitor/start', methods=['POST'])
+@login_required 
+def api_monitor_start():
+    try:
+        data = request.get_json() or {}
+        mode = data.get('mode', 'live') 
+        interface = data.get('interface', 'Wi-Fi')
+        pcap_file = data.get('pcap_file', 'pcaps/test.pcap')
+        
+        if safe_start_monitor(mode, interface, pcap_file):
+            return jsonify({'success': True, 'message': f'Monitoring started in {mode} mode'})
+        else:
+            return jsonify({'success': False, 'error': 'Monitoring already active'})
+
+    except Exception as e:
+        print(f"Error starting monitor: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/monitor/stop', methods=['POST'])
+@app.route('/api/admin/monitor/stop', methods=['POST'])
+@login_required
+def api_monitor_stop():
+    try:
+        safe_stop_monitor()
+        return jsonify({'success': True, 'message': 'Stopping monitoring...'})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/monitor/status')
+@app.route('/api/admin/monitor/status')
+def api_monitor_status():
+    """Get monitoring status"""
+    try:
+        # Check pool instead of connection
+        mode = db.get_setting('detection_mode', 'simulation') if db.pool else 'simulation'
+        return jsonify({
+            'success': True,
+            'data': {
+                'monitoring': traffic_monitor.monitoring,
+                'mode': mode,
+                'current_state': detection_service.get_current_state()
+            }
+        })
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# =========================
+# ROUTES - API (DATA FOR DASHBOARD)
 # =========================
 
 @app.route('/api/dashboard/stats')
 def api_dashboard_stats():
-    """Get real-time dashboard statistics"""
     try:
-        # Get latest traffic stats
+        # Fetch stats from DB (where Friend's logic writes to)
         latest_stats = db.get_latest_traffic_stats()
+        
         if not latest_stats:
             latest_stats = {
-                'active_flows': 0,
-                'total_packets': 0,
-                'total_bytes': 0,
-                'threat_probability': 0.0,
-                'ddos_probability': 0.0,
-                'network_status': 'NORMAL',
-                'protocol_distribution': {}
+                'active_flows': 0, 'total_packets': 0, 'total_bytes': 0,
+                'threat_probability': 0.0, 'ddos_probability': 0.0,
+                'network_status': 'NORMAL', 'protocol_distribution': {}
             }
-        
-        # Get current monitor stats
-        monitor_stats = traffic_monitor.get_stats()
-        
-        # Get current state
-        current_state = detection_service.get_current_state()
         
         return jsonify({
             'success': True,
             'data': {
-                'network_status': latest_stats.get('network_status', current_state),
-                'active_flows': latest_stats.get('active_flows', monitor_stats.get('active_flows', 0)),
+                'network_status': latest_stats.get('network_status', 'NORMAL'),
+                'active_flows': latest_stats.get('active_flows', 0),
                 'threat_score': latest_stats.get('threat_probability', 0.0),
                 'ddos_risk': latest_stats.get('ddos_probability', 0.0),
                 'total_packets': latest_stats.get('total_packets', 0),
-                'total_bytes': latest_stats.get('total_bytes', 0),
-                'protocol_distribution': latest_stats.get('protocol_distribution', {}),
-                'monitoring': traffic_monitor.monitoring
+                'monitoring': traffic_monitor.monitoring,
+                'protocol_distribution': latest_stats.get('protocol_distribution', {})
             }
         })
     except Exception as e:
@@ -139,30 +275,15 @@ def api_dashboard_stats():
 
 @app.route('/api/dashboard/traffic')
 def api_dashboard_traffic():
-    """Get traffic statistics over time"""
     try:
         minutes = int(request.args.get('minutes', 60))
-        stats = db.get_traffic_stats(minutes) if db.connection else []
+        # Check pool instead of connection
+        stats = db.get_traffic_stats(minutes) if db.pool else []
         
-        if not stats or len(stats) == 0:
-            # Return empty data structure if no stats available
-            return jsonify({
-                'success': True,
-                'data': {
-                    'timestamps': [],
-                    'packets': [],
-                    'bytes': [],
-                    'threat_probability': [],
-                    'ddos_probability': []
-                }
-            })
-        
-        # Format for Chart.js
-        timestamps = [stat['timestamp'].strftime('%H:%M:%S') if isinstance(stat['timestamp'], datetime) else str(stat['timestamp']) for stat in stats]
-        packets = [stat['total_packets'] for stat in stats]
-        bytes_data = [stat['total_bytes'] for stat in stats]
-        threat_probs = [float(stat['threat_probability']) for stat in stats]
-        ddos_probs = [float(stat['ddos_probability']) for stat in stats]
+        timestamps = [s['timestamp'].strftime('%H:%M:%S') for s in stats]
+        packets = [s['total_packets'] for s in stats]
+        bytes_data = [s['total_bytes'] for s in stats] # Added bytes
+        threat_probs = [float(s['threat_probability']) for s in stats]
         
         return jsonify({
             'success': True,
@@ -170,8 +291,7 @@ def api_dashboard_traffic():
                 'timestamps': timestamps,
                 'packets': packets,
                 'bytes': bytes_data,
-                'threat_probability': threat_probs,
-                'ddos_probability': ddos_probs
+                'threat_probability': threat_probs
             }
         })
     except Exception as e:
@@ -179,22 +299,18 @@ def api_dashboard_traffic():
 
 @app.route('/api/dashboard/events')
 def api_dashboard_events():
-    """Get recent event log"""
     try:
         events = traffic_monitor.get_event_log(limit=50)
-        return jsonify({
-            'success': True,
-            'data': events
-        })
+        return jsonify({'success': True, 'data': events})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
+# --- THE MISSING ROUTE THAT FIXED THE 404 ---
 @app.route('/api/dashboard/alerts')
 def api_dashboard_alerts():
-    """Get recent alerts for timeline"""
     try:
         minutes = int(request.args.get('minutes', 60))
-        alerts = db.get_recent_alerts(minutes) if db.connection else []
+        alerts = db.get_recent_alerts(minutes) if db.pool else []
         
         # Format for timeline chart
         alert_data = []
@@ -206,214 +322,16 @@ def api_dashboard_alerts():
                 'dst_ip': alert['dst_ip']
             })
         
-        return jsonify({
-            'success': True,
-            'data': alert_data
-        })
+        return jsonify({'success': True, 'data': alert_data})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
-
-# =========================
-# ROUTES - ADMIN PANEL
-# =========================
-
-@app.route('/admin')
-@login_required
-def admin_panel():
-    """Admin panel dashboard"""
-    return render_template('admin_panel.html')
-
-@app.route('/admin/alerts')
-@login_required
-def admin_alerts():
-    """Admin alerts management page"""
-    return render_template('admin_alerts.html')
-
-@app.route('/admin/settings')
-@login_required
-def admin_settings():
-    """Admin settings page"""
-    settings = db.get_all_settings()
-    return render_template('admin_settings.html', settings=settings)
 
 @app.route('/api/admin/alerts')
 @login_required
 def api_admin_alerts():
-    """Get alerts with filters (admin API)"""
     try:
-        alert_type = request.args.get('type')
-        severity = request.args.get('severity')
-        start_date = request.args.get('start_date')
-        end_date = request.args.get('end_date')
-        limit = int(request.args.get('limit', 100))
-        
-        alerts = db.get_alerts(
-            limit=limit,
-            alert_type=alert_type,
-            severity=severity,
-            start_date=start_date,
-            end_date=end_date
-        )
-        
-        return jsonify({
-            'success': True,
-            'data': alerts,
-            'count': len(alerts)
-        })
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
-
-@app.route('/api/admin/alerts/export')
-@login_required
-def api_admin_alerts_export():
-    """Export alerts as CSV"""
-    try:
-        alert_type = request.args.get('type')
-        severity = request.args.get('severity')
-        start_date = request.args.get('start_date')
-        end_date = request.args.get('end_date')
-        
-        alerts = db.get_alerts(
-            limit=10000,  # Large limit for export
-            alert_type=alert_type,
-            severity=severity,
-            start_date=start_date,
-            end_date=end_date
-        )
-        
-        # Create CSV in memory
-        output = io.StringIO()
-        writer = csv.DictWriter(output, fieldnames=[
-            'id', 'alert_type', 'severity', 'src_ip', 'dst_ip',
-            'threat_score', 'ddos_score', 'flow_count', 'packet_count',
-            'byte_count', 'protocol', 'message', 'created_at'
-        ])
-        writer.writeheader()
-        for alert in alerts:
-            writer.writerow(alert)
-        
-        # Create file response
-        output.seek(0)
-        filename = f"nids_alerts_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
-        
-        return send_file(
-            io.BytesIO(output.getvalue().encode('utf-8')),
-            mimetype='text/csv',
-            as_attachment=True,
-            download_name=filename
-        )
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
-
-@app.route('/api/admin/settings', methods=['GET', 'POST'])
-@login_required
-def api_admin_settings():
-    """Get or update system settings"""
-    if request.method == 'POST':
-        try:
-            data = request.get_json()
-            for key, value in data.items():
-                db.set_setting(key, str(value))
-            
-            # Reload services if needed
-            detection_service.threat_threshold = float(db.get_setting('threat_threshold', '0.7'))
-            detection_service.ddos_threshold = float(db.get_setting('ddos_threshold', '0.5'))
-            email_service._load_config()
-            
-            return jsonify({'success': True, 'message': 'Settings updated'})
-        except Exception as e:
-            return jsonify({'success': False, 'error': str(e)}), 500
-    else:
-        settings = db.get_all_settings()
-        return jsonify({'success': True, 'data': settings})
-
-@app.route('/api/admin/monitor/start', methods=['POST'])
-@login_required
-def api_admin_monitor_start():
-    """Start traffic monitoring"""
-    try:
-        data = request.get_json()
-        mode = data.get('mode', 'simulation')
-        interface = data.get('interface', 'Wi-Fi')
-        pcap_file = data.get('pcap_file', 'pcaps/synflood.pcap')
-        
-        if not traffic_monitor.monitoring:
-            traffic_monitor.start_monitoring(mode=mode, interface=interface, pcap_file=pcap_file)
-            db.set_setting('detection_mode', mode)
-            return jsonify({'success': True, 'message': f'Monitoring started in {mode} mode'})
-        else:
-            return jsonify({'success': False, 'error': 'Monitoring already active'})
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
-
-@app.route('/api/admin/monitor/stop', methods=['POST'])
-@login_required
-def api_admin_monitor_stop():
-    """Stop traffic monitoring"""
-    try:
-        traffic_monitor.stop_monitoring()
-        return jsonify({'success': True, 'message': 'Monitoring stopped'})
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
-
-@app.route('/api/admin/monitor/status')
-@login_required
-def api_admin_monitor_status():
-    """Get monitoring status"""
-    try:
-        mode = db.get_setting('detection_mode', 'simulation')
-        return jsonify({
-            'success': True,
-            'data': {
-                'monitoring': traffic_monitor.monitoring,
-                'mode': mode,
-                'current_state': detection_service.get_current_state()
-            }
-        })
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
-
-@app.route('/api/monitor/start', methods=['POST'])
-def api_monitor_start():
-    """Start traffic monitoring (public endpoint)"""
-    try:
-        data = request.get_json() or {}
-        mode = data.get('mode', 'simulation')
-        interface = data.get('interface', 'Wi-Fi')
-        pcap_file = data.get('pcap_file', 'pcaps/synflood.pcap')
-        
-        if not traffic_monitor.monitoring:
-            traffic_monitor.start_monitoring(mode=mode, interface=interface, pcap_file=pcap_file)
-            if db.connection:
-                db.set_setting('detection_mode', mode)
-            return jsonify({'success': True, 'message': f'Monitoring started in {mode} mode'})
-        else:
-            return jsonify({'success': False, 'error': 'Monitoring already active'})
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
-
-@app.route('/api/monitor/stop', methods=['POST'])
-def api_monitor_stop():
-    """Stop traffic monitoring (public endpoint)"""
-    try:
-        traffic_monitor.stop_monitoring()
-        return jsonify({'success': True, 'message': 'Monitoring stopped'})
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)}), 500
-
-@app.route('/api/monitor/status')
-def api_monitor_status():
-    """Get monitoring status (public endpoint)"""
-    try:
-        mode = db.get_setting('detection_mode', 'simulation') if db.connection else 'simulation'
-        return jsonify({
-            'success': True,
-            'data': {
-                'monitoring': traffic_monitor.monitoring,
-                'mode': mode,
-                'current_state': detection_service.get_current_state()
-            }
-        })
+        alerts = db.get_alerts(limit=100)
+        return jsonify({'success': True, 'data': alerts})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -422,36 +340,21 @@ def api_monitor_status():
 # =========================
 
 if __name__ == '__main__':
-    import webbrowser
-    import threading
-    
     print("=" * 50)
-    print("Network Intrusion Detection System (NIDS)")
-    print("=" * 50)
-    print("Starting Flask application...")
-    print(f"Database: {db.config['database']}@{db.config['host']}")
+    print("🚀 NIDS INTEGRATED SYSTEM STARTING")
     print("=" * 50)
     
-    # Auto-open browser after a short delay
-        # Auto-open browser ONLY ONCE
-        # Auto-open browser ONLY ONCE (safe with reloader)
-        # Auto-open browser ONLY ONCE (safe with Flask reloader)
+    # Clean up old flags
+    if hasattr(signal_stop_sniffing, 'clear'):
+        signal_stop_sniffing.clear()
+
+    # Open browser automatically
     def open_browser():
-        time.sleep(2)
-        url = "http://127.0.0.1:5000/"
-        try:
-            import webbrowser
-            webbrowser.open_new_tab(url)
-            print(f"🌐 Browser opened: {url}")
-        except Exception as e:
-            print(f"Failed to open browser: {e}")
+        time.sleep(1.5)
+        import webbrowser
+        webbrowser.open_new_tab("http://127.0.0.1:5000/")
 
-    # This environment variable is ONLY set in the actual running process
-    # (not in the reloader parent process when debug=True)
-    import os
     if os.environ.get('WERKZEUG_RUN_MAIN') == 'true':
-        browser_thread = threading.Thread(target=open_browser, daemon=True)
-        browser_thread.start()
+        threading.Thread(target=open_browser, daemon=True).start()
 
-    print("ℹ️  Monitoring is NOT auto-started. Use the dashboard to start it manually.")
-    app.run(host='0.0.0.0', port=5000, debug=True, threaded=True)
+    app.run(host='0.0.0.0', port=5000, debug=True)

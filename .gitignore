@@ -3,6 +3,7 @@ venv/
 env/
 nds_env/
 nds_venv/
+git_venv/
 .venv/
 
 # Environment & Secrets

@@ -4,6 +4,8 @@
 
 # Web Framework
 Flask==3.1.2
+flask-cors
+python-dotenv
 
 # Database
 mysql-connector-python==8.2.0

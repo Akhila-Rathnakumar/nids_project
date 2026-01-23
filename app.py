@@ -10,6 +10,7 @@ import os
 import time
 import threading
 from dotenv import load_dotenv
+from flask_cors import CORS
 
 # --- IMPORTS ---
 from capture.gateway_sniffer import start_sniffing, replay_pcap, stop_sniffing as signal_stop_sniffing
@@ -24,7 +25,9 @@ load_dotenv()
 # CONFIGURATION
 # =========================
 app = Flask(__name__)
-app.secret_key = os.environ.get('SECRET_KEY', 'nids-secret-key-2026')
+val = os.environ.get('SECRET_KEY', 'nids-secret-key-2026')
+app.secret_key = val
+CORS(app) # Enable CORS for all routes
 
 monitor_thread = None
 
@@ -140,7 +143,7 @@ def admin_alerts():
 
 @app.route('/admin/settings')
 @login_required
-def admin_settings():
+def admin_settings_view():
     settings = db.get_all_settings()
     return render_template('admin_settings.html', settings=settings)
 
@@ -230,6 +233,70 @@ def api_dashboard_traffic():
 @app.route('/api/dashboard/events')
 def api_dashboard_events():
     return jsonify({'success': True, 'data': traffic_monitor.get_event_log(50)})
+
+@app.route('/api/dashboard/alerts')
+def api_dashboard_alerts():
+    try:
+        minutes = int(request.args.get('minutes', 60))
+        alerts = db.get_recent_alerts(minutes)
+        return jsonify({'success': True, 'data': alerts})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/admin/settings', methods=['GET', 'POST'])
+@login_required
+def api_admin_settings():
+    if request.method == 'POST':
+        try:
+            data = request.get_json()
+            for key, value in data.items():
+                db.set_setting(key, value)
+            return jsonify({'success': True, 'message': 'Settings saved'})
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), 500
+    else:
+        try:
+            settings = db.get_all_settings()
+            return jsonify({'success': True, 'data': settings})
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/admin/alerts')
+@login_required
+def api_admin_alerts_list():
+    try:
+        limit = int(request.args.get('limit', 100))
+        # Support basic filters if needed involved in get_alerts or new method
+        # For now using get_alerts with limit
+        alerts = db.get_alerts(limit)
+        return jsonify({'success': True, 'data': alerts, 'count': len(alerts)})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/admin/monitor/status')
+@login_required
+def api_monitor_status():
+    try:
+        # Determine current state
+        mode = db.get_setting('detection_mode', 'simulation')
+        monitoring = traffic_monitor.monitoring
+        # Get active thread status for safety
+        if monitor_thread and not monitor_thread.is_alive():
+             monitoring = False
+             
+        stats = db.get_latest_traffic_stats()
+        current_state = stats.get('network_status', 'NORMAL') if stats else 'NORMAL'
+        
+        return jsonify({
+            'success': True,
+            'data': {
+                'monitoring': monitoring,
+                'mode': mode,
+                'current_state': current_state
+            }
+        })
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 if __name__ == '__main__':
     if os.environ.get('WERKZEUG_RUN_MAIN') == 'true':

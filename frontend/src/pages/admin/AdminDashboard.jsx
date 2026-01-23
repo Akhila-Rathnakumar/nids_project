@@ -33,8 +33,9 @@ export default function AdminDashboard() {
             const res = await axios.get('/api/admin/monitor/status');
             if (res.data.success) {
                 setMonitorStatus(res.data.data);
-                // Sync local mode selection if not user interacting? 
-                // Best to just show current status
+                if (res.data.data.mode) {
+                    setSelectedMode(res.data.data.mode);
+                }
             }
         } catch (err) {
             console.error(err);
@@ -59,8 +60,8 @@ export default function AdminDashboard() {
     const handleStart = async () => {
         const payload = {
             mode: selectedMode,
-            interface: liveInterface,
-            pcap_file: simulationFile
+            interface: selectedMode === 'live' ? liveInterface : undefined,
+            pcap_file: selectedMode === 'simulation' ? simulationFile : undefined
         };
 
         try {

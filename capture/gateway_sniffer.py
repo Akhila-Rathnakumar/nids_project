@@ -63,6 +63,8 @@ previous_state = "NORMAL"
 ddos_active = False
 last_state_log = 0.0
 last_metrics_reset = time.time()
+last_alert_time = 0.0
+RESET_TIMEOUT = 10.0 # Seconds before returning to NORMAL
 ALERT_ESCALATION_WINDOW = 3.0
 DDOS_CONFIRM_COUNT = 3
 alert_history = defaultdict(lambda: deque())
@@ -103,8 +105,10 @@ def log_event(message, protocol="N/A", severity="INFO", alert_type=None, dst_ip=
         })
 
 def raise_alert(alert_type, dst_ip, protocol=None):
-    global current_state, ddos_active
+    global current_state, ddos_active, last_alert_time
     now = time.time()
+    last_alert_time = now
+    
     if alert_type == "PORTSCAN" and protocol == "UDP": alert_type = "UDP_FLOOD"
 
     key = (alert_type, dst_ip)
@@ -128,8 +132,14 @@ def raise_alert(alert_type, dst_ip, protocol=None):
             log_event(f"DDoS Attack Confirmed: {alert_type}", protocol or "TCP", "CRITICAL", "DDOS", dst_ip)
 
 def normal_state_heartbeat():
-    global current_state, previous_state
+    global current_state, previous_state, ddos_active
     while not stop_sniffing.is_set():
+        # Auto-Reset Logic
+        if current_state != "NORMAL" and (time.time() - last_alert_time > RESET_TIMEOUT):
+            print("✅ Auto-resetting state to NORMAL")
+            current_state = "NORMAL"
+            ddos_active = False
+            
         update_engine_state() 
         if current_state == "NORMAL" and previous_state != "NORMAL":
             print("✅ STATE: NORMAL")

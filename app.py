@@ -2,7 +2,7 @@
 Network Intrusion Detection System (NIDS) - Final Integrated Version
 """
 
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for
+from flask import Flask, request, jsonify, session, redirect, url_for
 from functools import wraps
 import json
 from datetime import datetime
@@ -105,47 +105,33 @@ def login_required(f):
     return decorated_function
 
 @app.route('/')
-def landing():
-    return render_template('landing.html')
+def api_root():
+    return jsonify({
+        'status': 'online', 
+        'message': 'NIDS API Server is running. Access frontend at http://localhost:5173',
+        'endpoints': {
+            'dashboard_stats': '/api/dashboard/stats',
+            'dashboard_traffic': '/api/dashboard/traffic',
+            'admin_login': '/api/admin/login' 
+        }
+    })
 
-@app.route('/dashboard')
-def dashboard():
-    # Use the new independent dashboard template
-    return render_template('dashboard_standalone.html')
-
-@app.route('/admin/login', methods=['GET', 'POST'])
+@app.route('/api/admin/login', methods=['POST'])
 def admin_login():
-    if request.method == 'POST':
-        username = request.form.get('username')
-        password = request.form.get('password')
-        if db.verify_admin_password(username, password):
-            session['admin_logged_in'] = True
-            try: db.update_admin_login(username)
-            except: pass
-            return redirect(url_for('admin_panel'))
-        return render_template('admin_login.html', error='Invalid credentials')
-    return render_template('admin_login.html')
+    data = request.get_json()
+    username = data.get('username')
+    password = data.get('password')
+    if db.verify_admin_password(username, password):
+        session['admin_logged_in'] = True
+        try: db.update_admin_login(username)
+        except: pass
+        return jsonify({'success': True, 'message': 'Logged in'})
+    return jsonify({'success': False, 'error': 'Invalid credentials'}), 401
 
-@app.route('/admin/logout')
+@app.route('/api/admin/logout')
 def admin_logout():
     session.clear()
-    return redirect(url_for('admin_login'))
-
-@app.route('/admin')
-@login_required
-def admin_panel():
-    return render_template('admin_panel.html')
-
-@app.route('/admin/alerts')
-@login_required
-def admin_alerts():
-    return render_template('admin_alerts.html')
-
-@app.route('/admin/settings')
-@login_required
-def admin_settings_view():
-    settings = db.get_all_settings()
-    return render_template('admin_settings.html', settings=settings)
+    return jsonify({'success': True, 'message': 'Logged out'})
 
 # =========================
 # API ENDPOINTS
@@ -192,7 +178,11 @@ def api_dashboard_stats():
         # Safe JSON Parsing for Charts
         dist = latest.get('protocol_distribution', '{}')
         if isinstance(dist, str):
-            try: dist = json.loads(dist)
+            try: 
+                dist = json.loads(dist)
+                # Unwrap if it's the full nested statistics object
+                if isinstance(dist, dict) and 'protocols' in dist:
+                    dist = dist['protocols']
             except: dist = {}
             
         return jsonify({
@@ -299,6 +289,6 @@ def api_monitor_status():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 if __name__ == '__main__':
-    if os.environ.get('WERKZEUG_RUN_MAIN') == 'true':
-        threading.Thread(target=lambda: (time.sleep(1.5), __import__('webbrowser').open("http://127.0.0.1:5000/")), daemon=True).start()
-    app.run(host='0.0.0.0', port=5000, debug=True)
+    # Browser auto-open removed for API mode
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port, debug=True)

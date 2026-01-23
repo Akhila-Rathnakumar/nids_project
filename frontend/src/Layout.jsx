@@ -17,16 +17,18 @@ export default function Layout() {
                 </div>
 
                 <nav className="flex-1 p-4 space-y-2">
-                    <NavLink to="/" icon={<LayoutDashboard size={20} />} label="Dashboard" isOpen={sidebarOpen} />
-                    <NavLink to="/admin" icon={<Settings size={20} />} label="Admin Panel" isOpen={sidebarOpen} />
-                    <NavLink to="/admin/alerts" icon={<ShieldAlert size={20} />} label="Alerts" isOpen={sidebarOpen} />
+                    <NavLink to="/app/dashboard" icon={<LayoutDashboard size={20} />} label="Dashboard" isOpen={sidebarOpen} />
+                    <NavLink to="/app/admin" icon={<Settings size={20} />} label="Admin Panel" isOpen={sidebarOpen} />
+                    <NavLink to="/app/alerts" icon={<ShieldAlert size={20} />} label="Alerts" isOpen={sidebarOpen} />
                 </nav>
 
                 <div className="p-4 border-t border-gray-700">
-                    <button className="flex items-center w-full p-2 text-red-400 hover:bg-gray-700 rounded transition-colors">
+                    <Link to="/" className="flex items-center w-full p-2 text-red-400 hover:bg-gray-700 rounded transition-colors" onClick={() => {
+                        // Optional: Call logout API here if needed
+                    }}>
                         <LogOut size={20} />
                         {sidebarOpen && <span className="ml-3">Logout</span>}
-                    </button>
+                    </Link>
                 </div>
             </aside>
 

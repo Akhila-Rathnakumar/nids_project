@@ -40,6 +40,9 @@ export default function Dashboard() {
     const [trafficData, setTrafficData] = useState({ labels: [], datasets: [] });
     const [threatData, setThreatData] = useState({ labels: [], datasets: [] });
     const [protocolData, setProtocolData] = useState({ labels: [], datasets: [] });
+    const [sourceData, setSourceData] = useState({ labels: [], datasets: [] });
+    const [portData, setPortData] = useState({ labels: [], datasets: [] });
+    const [sizeData, setSizeData] = useState({ labels: [], datasets: [] });
     const [events, setEvents] = useState([]);
 
     useEffect(() => {
@@ -55,6 +58,9 @@ export default function Dashboard() {
             if (statsRes.data.success) {
                 setStats(statsRes.data.data);
                 updateProtocolChart(statsRes.data.data.protocol_distribution);
+                updateSourceChart(statsRes.data.data.top_sources);
+                updatePortChart(statsRes.data.data.target_ports);
+                updateSizeChart(statsRes.data.data.packet_sizes);
             }
 
             // 2. Traffic
@@ -129,6 +135,52 @@ export default function Dashboard() {
         });
     };
 
+    const updateSourceChart = (sources) => {
+        if (!sources) return;
+        const labels = Object.keys(sources);
+        const data = Object.values(sources);
+        setSourceData({
+            labels,
+            datasets: [{
+                label: 'Packets',
+                data,
+                backgroundColor: 'rgba(59, 130, 246, 0.5)',
+                borderColor: '#3b82f6',
+                borderWidth: 1
+            }]
+        });
+    };
+
+    const updatePortChart = (ports) => {
+        if (!ports) return;
+        const labels = Object.keys(ports);
+        const data = Object.values(ports);
+        setPortData({
+            labels,
+            datasets: [{
+                label: 'Packets',
+                data,
+                backgroundColor: 'rgba(168, 85, 247, 0.5)',
+                borderColor: '#a855f7',
+                borderWidth: 1
+            }]
+        });
+    };
+
+    const updateSizeChart = (sizes) => {
+        if (!sizes) return;
+        const labels = Object.keys(sizes);
+        const data = Object.values(sizes);
+        setSizeData({
+            labels,
+            datasets: [{
+                data,
+                backgroundColor: ['#10b981', '#f59e0b', '#ef4444'],
+                borderWidth: 0
+            }]
+        });
+    };
+
     // Helper for status colors
     const getStatusColor = (status) => {
         if (status === 'NORMAL') return 'text-green-500';
@@ -138,9 +190,9 @@ export default function Dashboard() {
     };
 
     return (
-        <div className="space-y-6">
+        <div className="space-y-8">
             {/* Status Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                 <StatusCard title="Network Status" value={stats.network_status} icon={<Radio size={24} />} color={getStatusColor(stats.network_status)} />
                 <StatusCard title="Active Flows" value={stats.active_flows} icon={<Activity size={24} />} color="text-blue-400" />
                 <StatusCard title="Threat Score" value={stats.threat_score.toFixed(3)} icon={<Shield size={24} />} color="text-amber-400" />
@@ -148,51 +200,108 @@ export default function Dashboard() {
             </div>
 
             {/* Main Charts Row */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 bg-gray-800 p-4 rounded-lg border border-gray-700 shadow">
-                    <h3 className="text-lg font-semibold mb-4 text-gray-200">Traffic Overview</h3>
-                    <div className="h-64">
-                        <Line data={trafficData} options={{ responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true }, y1: { type: 'linear', display: 'auto', position: 'right', grid: { drawOnChartArea: false } } } }} />
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                <div className="lg:col-span-2 glass-panel p-6">
+                    <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
+                        <Activity className="mr-2 text-blue-400" size={20} /> Traffic Overview
+                    </h3>
+                    <div className="h-72">
+                        <Line data={trafficData} options={{ responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.1)' } }, x: { grid: { color: 'rgba(255, 255, 255, 0.1)' } }, y1: { type: 'linear', display: 'auto', position: 'right', grid: { drawOnChartArea: false } } } }} />
                     </div>
                 </div>
 
-                <div className="bg-gray-800 p-4 rounded-lg border border-gray-700 shadow">
-                    <h3 className="text-lg font-semibold mb-4 text-gray-200">Protocols</h3>
-                    <div className="h-64 flex items-center justify-center">
+                <div className="glass-panel p-6">
+                    <h3 className="text-lg font-bold mb-6 text-white/90">Protocols</h3>
+                    <div className="h-72 flex items-center justify-center">
                         {protocolData.labels.length > 0 ? (
-                            <Doughnut data={protocolData} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }} />
+                            <Doughnut data={protocolData} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: 'white' } } } }} />
                         ) : (
-                            <p className="text-gray-500">No protocol data</p>
+                            <p className="text-gray-400">No protocol data</p>
                         )}
                     </div>
                 </div>
             </div>
 
-            {/* Secondary Charts & Logs */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="bg-gray-800 p-4 rounded-lg border border-gray-700 shadow">
-                    <h3 className="text-lg font-semibold mb-4 text-gray-200">Threat Probability</h3>
-                    <div className="h-64">
-                        <Line data={threatData} options={{ responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, max: 1 } } }} />
+            {/* Advanced Metrics Row */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+                {/* Top Sources */}
+                <div className="glass-panel p-6">
+                    <h3 className="text-lg font-bold mb-6 text-white/90">Top Sources</h3>
+                    <div className="h-56">
+                        <Bar
+                            data={sourceData}
+                            options={{
+                                indexAxis: 'y',
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                plugins: { legend: { display: false } },
+                                scales: { x: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.1)' }, ticks: { color: 'gray' } }, y: { grid: { display: false }, ticks: { color: 'white' } } }
+                            }}
+                        />
                     </div>
                 </div>
 
-                <div className="bg-gray-800 p-4 rounded-lg border border-gray-700 shadow flex flex-col">
-                    <h3 className="text-lg font-semibold mb-4 text-gray-200">Event Log</h3>
-                    <div className="flex-1 overflow-y-auto max-h-64 space-y-2 pr-2 custom-scrollbar">
+                {/* Target Ports */}
+                <div className="glass-panel p-6">
+                    <h3 className="text-lg font-bold mb-6 text-white/90">Target Ports</h3>
+                    <div className="h-56">
+                        <Bar
+                            data={portData}
+                            options={{
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                plugins: { legend: { display: false } },
+                                scales: { y: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.1)' }, ticks: { color: 'gray' } }, x: { grid: { display: false }, ticks: { color: 'white' } } }
+                            }}
+                        />
+                    </div>
+                </div>
+
+                {/* Packet Sizes */}
+                <div className="glass-panel p-6">
+                    <h3 className="text-lg font-bold mb-6 text-white/90">Packet Sizes</h3>
+                    <div className="h-56 flex items-center justify-center">
+                        <Doughnut
+                            data={sizeData}
+                            options={{
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                plugins: { legend: { position: 'right', labels: { color: 'white' } } },
+                                cutout: '70%',
+                                elements: { arc: { borderWidth: 0 } }
+                            }}
+                        />
+                    </div>
+                </div>
+            </div>
+
+            {/* Secondary Charts & Logs */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                <div className="glass-panel p-6">
+                    <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
+                        <Shield className="mr-2 text-amber-500" size={20} /> Threat Probability
+                    </h3>
+                    <div className="h-72">
+                        <Line data={threatData} options={{ responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, max: 1, grid: { color: 'rgba(255, 255, 255, 0.1)' } }, x: { grid: { color: 'rgba(255, 255, 255, 0.1)' } } } }} />
+                    </div>
+                </div>
+
+                <div className="glass-panel p-6 flex flex-col">
+                    <h3 className="text-lg font-bold mb-6 text-white/90">Event Log</h3>
+                    <div className="flex-1 overflow-y-auto max-h-72 space-y-3 pr-2 custom-scrollbar">
                         {events.length === 0 ? (
                             <p className="text-gray-500 text-center py-4">No recent events</p>
                         ) : (
                             events.map((evt, i) => (
-                                <div key={i} className="flex items-start p-3 bg-gray-700/50 rounded text-sm border-l-2 border-blue-500">
+                                <div key={i} className="flex items-start p-4 bg-white/5 rounded-xl text-sm border-l-4 border-blue-500 hover:bg-white/10 transition-colors">
                                     <div className="flex-1">
                                         <div className="flex justify-between mb-1">
                                             <span className={`font-bold ${evt.severity === 'HIGH' ? 'text-red-400' : 'text-blue-300'}`}>
                                                 {evt.severity || 'INFO'}
                                             </span>
-                                            <span className="text-xs text-gray-400">{evt.timestamp}</span>
+                                            <span className="text-xs text-gray-400 font-mono text-opacity-70">{evt.timestamp}</span>
                                         </div>
-                                        <p className="text-gray-300">{evt.message}</p>
+                                        <p className="text-gray-300 leading-relaxed">{evt.message}</p>
                                     </div>
                                 </div>
                             ))
@@ -206,12 +315,12 @@ export default function Dashboard() {
 
 function StatusCard({ title, value, icon, color }) {
     return (
-        <div className="bg-gray-800 p-4 rounded-lg border border-gray-700 shadow flex items-center justify-between">
+        <div className="glass-panel glass-panel-hover p-6 flex items-center justify-between group cursor-default">
             <div>
-                <h4 className="text-gray-400 text-sm font-medium uppercase">{title}</h4>
-                <p className={`text-2xl font-bold mt-1 ${color}`}>{value}</p>
+                <h4 className="text-gray-400 text-xs font-bold uppercase tracking-wider mb-2">{title}</h4>
+                <p className={`text-3xl font-black ${color} drop-shadow-sm`}>{value}</p>
             </div>
-            <div className={`p-3 rounded-full bg-gray-700/50 ${color}`}>
+            <div className={`p-4 rounded-2xl bg-white/5 border border-white/5 group-hover:scale-110 transition-transform duration-300 ${color.replace('text-', 'text-opacity-80 ')}`}>
                 {icon}
             </div>
         </div>

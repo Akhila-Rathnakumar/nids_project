@@ -76,6 +76,8 @@ def safe_start_monitor(mode, interface, pcap_file):
     
     if db.pool:
         db.set_setting('detection_mode', mode)
+        if mode == 'simulation': db.set_setting('pcap_file', pcap_file)
+        if mode == 'live': db.set_setting('interface', interface)
 
     # Start Sniffer in background
     monitor_thread = threading.Thread(
@@ -176,14 +178,18 @@ def api_dashboard_stats():
             latest = {'network_status': 'NORMAL', 'active_flows': 0, 'threat_probability': 0.0}
 
         # Safe JSON Parsing for Charts
-        dist = latest.get('protocol_distribution', '{}')
-        if isinstance(dist, str):
-            try: 
-                dist = json.loads(dist)
-                # Unwrap if it's the full nested statistics object
-                if isinstance(dist, dict) and 'protocols' in dist:
-                    dist = dist['protocols']
-            except: dist = {}
+        dist_json = latest.get('protocol_distribution', '{}')
+        full_stats = {}
+        try:
+            full_stats = json.loads(dist_json) if isinstance(dist_json, str) else dist_json
+        except:
+            full_stats = {}
+
+        # Extract components with fallbacks
+        protocols = full_stats.get('protocols', full_stats) if 'protocols' in full_stats else full_stats
+        top_sources = full_stats.get('top_sources', {})
+        target_ports = full_stats.get('target_ports', {})
+        packet_sizes = full_stats.get('packet_sizes', {'small': 0, 'medium': 0, 'large': 0})
             
         return jsonify({
             'success': True,
@@ -192,7 +198,10 @@ def api_dashboard_stats():
                 'active_flows': latest.get('active_flows', 0),
                 'threat_score': float(latest.get('threat_probability', 0.0)),
                 'ddos_risk': float(latest.get('ddos_probability', 0.0)),
-                'protocol_distribution': dist
+                'protocol_distribution': protocols,
+                'top_sources': top_sources,
+                'target_ports': target_ports,
+                'packet_sizes': packet_sizes
             }
         })
     except Exception as e:
@@ -201,13 +210,15 @@ def api_dashboard_stats():
 @app.route('/api/dashboard/traffic')
 def api_dashboard_traffic():
     try:
-        stats = db.get_traffic_stats(minutes=60)
+        minutes = int(request.args.get('minutes', 60))
+        stats = db.get_traffic_stats(minutes=minutes)
         
         # Convert DB rows to Simple Arrays for Charts
         data = {
             'timestamps': [],
             'packets': [],
-            'bytes': []
+            'bytes': [],
+            'threat_probability': []
         }
         
         for row in stats:
@@ -215,6 +226,7 @@ def api_dashboard_traffic():
             data['timestamps'].append(ts.strftime('%H:%M:%S') if hasattr(ts, 'strftime') else str(ts))
             data['packets'].append(int(row['total_packets'] or 0))
             data['bytes'].append(int(row['total_bytes'] or 0))
+            data['threat_probability'].append(float(row['threat_probability'] or 0.0))
             
         return jsonify({'success': True, 'data': data})
     except Exception as e:
@@ -269,6 +281,9 @@ def api_monitor_status():
     try:
         # Determine current state
         mode = db.get_setting('detection_mode', 'simulation')
+        pcap_file = db.get_setting('pcap_file', '')
+        interface = db.get_setting('interface', 'Wi-Fi')
+
         monitoring = traffic_monitor.monitoring
         # Get active thread status for safety
         if monitor_thread and not monitor_thread.is_alive():
@@ -282,6 +297,8 @@ def api_monitor_status():
             'data': {
                 'monitoring': monitoring,
                 'mode': mode,
+                'pcap_file': pcap_file,
+                'interface': interface,
                 'current_state': current_state
             }
         })

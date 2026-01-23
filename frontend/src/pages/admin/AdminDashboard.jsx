@@ -19,26 +19,40 @@ export default function AdminDashboard() {
     const [selectedMode, setSelectedMode] = useState('simulation');
 
     useEffect(() => {
-        fetchStatus();
-        fetchStats();
+        loadInitialSettings();
         const interval = setInterval(() => {
-            fetchStatus();
+            refreshMonitorStatus();
             fetchStats();
-        }, 5000);
+        }, 2000);
         return () => clearInterval(interval);
     }, []);
 
-    const fetchStatus = async () => {
+    const loadInitialSettings = async () => {
         try {
             const res = await axios.get('/api/admin/monitor/status');
             if (res.data.success) {
                 setMonitorStatus(res.data.data);
-                if (res.data.data.mode) {
-                    setSelectedMode(res.data.data.mode);
-                }
+                if (res.data.data.mode) setSelectedMode(res.data.data.mode);
+                // Ensure we don't overwrite if the user has already typed? 
+                // Since this is initial, we just load from DB.
+                if (res.data.data.pcap_file) setSimulationFile(res.data.data.pcap_file);
+                if (res.data.data.interface) setLiveInterface(res.data.data.interface);
             }
         } catch (err) {
-            console.error(err);
+            console.error("Initial load failed:", err);
+        }
+        fetchStats();
+    };
+
+    const refreshMonitorStatus = async () => {
+        try {
+            const res = await axios.get('/api/admin/monitor/status');
+            if (res.data.success) {
+                // Only update the status display, NEVER the input fields
+                setMonitorStatus(res.data.data);
+            }
+        } catch (err) {
+            console.error("Status refresh failed:", err);
         }
     };
 
@@ -67,8 +81,7 @@ export default function AdminDashboard() {
         try {
             const res = await axios.post('/api/monitor/start', payload);
             if (res.data.success) {
-                alert('Monitoring started: ' + res.data.message);
-                fetchStatus();
+                refreshMonitorStatus();
             } else {
                 alert('Error: ' + res.data.error);
             }
@@ -78,12 +91,10 @@ export default function AdminDashboard() {
     };
 
     const handleStop = async () => {
-        if (!confirm('Stop monitoring?')) return;
         try {
             const res = await axios.post('/api/monitor/stop');
             if (res.data.success) {
-                alert('Monitoring stopped');
-                fetchStatus();
+                refreshMonitorStatus();
             }
         } catch (err) {
             alert('Error stopping: ' + err.message);
@@ -91,38 +102,47 @@ export default function AdminDashboard() {
     };
 
     return (
-        <div className="space-y-6">
-            <h1 className="text-2xl font-bold">Admin Overview</h1>
+        <div className="space-y-8">
+            <h1 className="text-3xl font-black text-white text-glow">Admin Overview</h1>
 
             {/* Control Panel */}
-            <div className="bg-gray-800 p-6 rounded-lg border border-gray-700 shadow">
-                <h2 className="text-xl mb-4 font-semibold text-blue-400">Monitor Control</h2>
+            <div className="glass-panel p-8">
+                <h2 className="text-xl mb-6 font-bold text-blue-400 flex items-center">
+                    <Activity className="mr-2" /> Monitor Control
+                </h2>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                     {/* Status Display */}
-                    <div className="space-y-4">
-                        <div className="flex items-center space-x-2">
-                            <span className="text-gray-400">Status:</span>
-                            <span className={`px-2 py-1 rounded text-sm font-bold ${monitorStatus.monitoring ? 'bg-green-900 text-green-300' : 'bg-red-900 text-red-300'}`}>
+                    <div className="space-y-6">
+                        <div className="flex items-center space-x-4 bg-white/5 p-4 rounded-xl border border-white/5">
+                            <span className="text-gray-400 font-medium">Status:</span>
+                            <span className={`px-3 py-1 rounded-full text-sm font-bold flex items-center ${monitorStatus.monitoring ? 'bg-green-500/20 text-green-400 ring-1 ring-green-500/50' : 'bg-red-500/20 text-red-400 ring-1 ring-red-500/50'}`}>
+                                <span className={`w-2 h-2 rounded-full mr-2 ${monitorStatus.monitoring ? 'bg-green-500 animate-pulse' : 'bg-red-500'}`}></span>
                                 {monitorStatus.monitoring ? 'ACTIVE' : 'STOPPED'}
                             </span>
                         </div>
-                        <div>
-                            <span className="text-gray-400">Current Mode:</span>
-                            <span className="ml-2 font-mono text-white">{monitorStatus.mode.toUpperCase()}</span>
+                        <div className="bg-white/5 p-4 rounded-xl border border-white/5">
+                            <span className="text-gray-400 font-medium">Current Mode:</span>
+                            <span className="ml-3 font-mono text-white bg-black/30 px-2 py-1 rounded border border-white/10">{monitorStatus.mode.toUpperCase()}</span>
                         </div>
                     </div>
 
                     {/* Controls */}
-                    <div className="space-y-4">
-                        <div className="flex space-x-4 mb-4">
-                            <label className="flex items-center space-x-2 cursor-pointer">
-                                <input type="radio" name="mode" value="simulation" checked={selectedMode === 'simulation'} onChange={(e) => setSelectedMode(e.target.value)} className="form-radio text-blue-500" />
-                                <span>Simulation</span>
+                    <div className="space-y-6">
+                        <div className="flex space-x-6 mb-4">
+                            <label className="flex items-center space-x-3 cursor-pointer group">
+                                <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${selectedMode === 'simulation' ? 'border-blue-500' : 'border-gray-500'}`}>
+                                    {selectedMode === 'simulation' && <div className="w-2.5 h-2.5 rounded-full bg-blue-500"></div>}
+                                </div>
+                                <input type="radio" name="mode" value="simulation" checked={selectedMode === 'simulation'} onChange={(e) => setSelectedMode(e.target.value)} className="hidden" />
+                                <span className={`font-medium transition-colors ${selectedMode === 'simulation' ? 'text-white' : 'text-gray-400'}`}>Simulation</span>
                             </label>
-                            <label className="flex items-center space-x-2 cursor-pointer">
-                                <input type="radio" name="mode" value="live" checked={selectedMode === 'live'} onChange={(e) => setSelectedMode(e.target.value)} className="form-radio text-green-500" />
-                                <span>Live Mode</span>
+                            <label className="flex items-center space-x-3 cursor-pointer group">
+                                <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${selectedMode === 'live' ? 'border-green-500' : 'border-gray-500'}`}>
+                                    {selectedMode === 'live' && <div className="w-2.5 h-2.5 rounded-full bg-green-500"></div>}
+                                </div>
+                                <input type="radio" name="mode" value="live" checked={selectedMode === 'live'} onChange={(e) => setSelectedMode(e.target.value)} className="hidden" />
+                                <span className={`font-medium transition-colors ${selectedMode === 'live' ? 'text-white' : 'text-gray-400'}`}>Live Mode</span>
                             </label>
                         </div>
 
@@ -132,7 +152,7 @@ export default function AdminDashboard() {
                                 value={simulationFile}
                                 onChange={(e) => setSimulationFile(e.target.value)}
                                 placeholder="Path to PCAP (e.g., pcaps/synflood.pcap)"
-                                className="w-full p-2 bg-gray-700 rounded border border-gray-600 focus:border-blue-500 outline-none"
+                                className="w-full p-4 bg-black/20 rounded-xl border border-white/10 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-white transition-all hover:bg-black/30 placeholder-gray-500"
                             />
                         ) : (
                             <input
@@ -140,16 +160,16 @@ export default function AdminDashboard() {
                                 value={liveInterface}
                                 onChange={(e) => setLiveInterface(e.target.value)}
                                 placeholder="Network Interface (e.g., eth0, Wi-Fi)"
-                                className="w-full p-2 bg-gray-700 rounded border border-gray-600 focus:border-green-500 outline-none"
+                                className="w-full p-4 bg-black/20 rounded-xl border border-white/10 focus:ring-2 focus:ring-green-500 focus:border-transparent outline-none text-white transition-all hover:bg-black/30 placeholder-gray-500"
                             />
                         )}
 
-                        <div className="flex space-x-2 pt-2">
-                            <button onClick={handleStart} disabled={monitorStatus.monitoring} className="flex-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white py-2 rounded flex items-center justify-center space-x-2">
-                                <Play size={18} /> <span>Start Monitoring</span>
+                        <div className="flex space-x-4 pt-2">
+                            <button onClick={handleStart} disabled={monitorStatus.monitoring} className="flex-1 bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 disabled:from-gray-700 disabled:to-gray-800 disabled:text-gray-500 text-white py-3 rounded-xl font-bold shadow-lg hover:shadow-blue-500/20 hover:-translate-y-0.5 transition-all flex items-center justify-center space-x-2">
+                                <Play size={18} fill="currentColor" /> <span>Start Monitoring</span>
                             </button>
-                            <button onClick={handleStop} disabled={!monitorStatus.monitoring} className="flex-1 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white py-2 rounded flex items-center justify-center space-x-2">
-                                <Square size={18} /> <span>Stop Monitoring</span>
+                            <button onClick={handleStop} disabled={!monitorStatus.monitoring} className="flex-1 bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 disabled:from-gray-700 disabled:to-gray-800 disabled:text-gray-500 text-white py-3 rounded-xl font-bold shadow-lg hover:shadow-red-500/20 hover:-translate-y-0.5 transition-all flex items-center justify-center space-x-2">
+                                <Square size={18} fill="currentColor" /> <span>Stop Monitoring</span>
                             </button>
                         </div>
                     </div>
@@ -158,25 +178,25 @@ export default function AdminDashboard() {
 
             {/* Quick Stats */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="bg-gray-800 p-4 rounded-lg flex items-center space-x-4 border-l-4 border-blue-500">
-                    <div className="p-3 bg-blue-900/50 rounded-full"><Activity className="text-blue-400" /></div>
+                <div className="glass-panel p-6 flex items-center space-x-4 border-l-4 border-blue-500 hover:bg-white/10 transition-colors cursor-default">
+                    <div className="p-4 bg-blue-500/20 rounded-full"><Activity className="text-blue-400" size={28} /></div>
                     <div>
-                        <p className="text-gray-400 text-sm">Total Alerts</p>
-                        <p className="text-2xl font-bold">{quickStats.total}</p>
+                        <p className="text-gray-400 text-xs font-bold uppercase tracking-wider">Total Alerts</p>
+                        <p className="text-3xl font-black text-white">{quickStats.total}</p>
                     </div>
                 </div>
-                <div className="bg-gray-800 p-4 rounded-lg flex items-center space-x-4 border-l-4 border-red-500">
-                    <div className="p-3 bg-red-900/50 rounded-full"><AlertOctagon className="text-red-400" /></div>
+                <div className="glass-panel p-6 flex items-center space-x-4 border-l-4 border-red-500 hover:bg-white/10 transition-colors cursor-default">
+                    <div className="p-4 bg-red-500/20 rounded-full"><AlertOctagon className="text-red-400" size={28} /></div>
                     <div>
-                        <p className="text-gray-400 text-sm">High Severity</p>
-                        <p className="text-2xl font-bold">{quickStats.high}</p>
+                        <p className="text-gray-400 text-xs font-bold uppercase tracking-wider">High Severity</p>
+                        <p className="text-3xl font-black text-white">{quickStats.high}</p>
                     </div>
                 </div>
-                <div className="bg-gray-800 p-4 rounded-lg flex items-center space-x-4 border-l-4 border-purple-500">
-                    <div className="p-3 bg-purple-900/50 rounded-full"><ShieldAlert className="text-purple-400" /></div>
+                <div className="glass-panel p-6 flex items-center space-x-4 border-l-4 border-purple-500 hover:bg-white/10 transition-colors cursor-default">
+                    <div className="p-4 bg-purple-500/20 rounded-full"><ShieldAlert className="text-purple-400" size={28} /></div>
                     <div>
-                        <p className="text-gray-400 text-sm">DDoS Events</p>
-                        <p className="text-2xl font-bold">{quickStats.ddos}</p>
+                        <p className="text-gray-400 text-xs font-bold uppercase tracking-wider">DDoS Events</p>
+                        <p className="text-3xl font-black text-white">{quickStats.ddos}</p>
                     </div>
                 </div>
             </div>

@@ -278,20 +278,26 @@ def replay_pcap(pcap_file):
     flows.clear(); reset_aggregates(); alert_history.clear(); EVENT_LOG.clear()
     current_state = "NORMAL"; ddos_active = False; update_engine_state()
 
-    print(f"🟣 PCAP replay started: {pcap_file}")
+    print(f"🟣 PCAP replay started: {pcap_file}", flush=True)
+    with open("debug.log", "a") as f: f.write(f"Replay started: {pcap_file}\n")
     try:
         packets = rdpcap(pcap_file)
-        print(f"🟣 Loaded {len(packets)} packets. Starting replay loop...")
+        with open("debug.log", "a") as f: f.write(f"Loaded {len(packets)} packets\n")
+        print(f"🟣 Loaded {len(packets)} packets. Starting replay loop...", flush=True)
         
         last_ts = None
         count = 0
         for packet in packets:
-            if stop_sniffing.is_set(): print("🛑 Manual Stop"); break
+            if stop_sniffing.is_set(): 
+                print("🛑 Manual Stop")
+                with open("debug.log", "a") as f: f.write("Manual Stop\n")
+                break
             
             # Print every 50 packets to PROVE it's running
             count += 1
-            if count % 50 == 0:
-                print(f"▶️ Replaying packet #{count}")
+            if count == 1 or count % 50 == 0:
+                print(f"▶️ Replaying packet #{count}", flush=True)
+                with open("debug.log", "a") as f: f.write(f"Packet {count}\n")
 
             if hasattr(packet, "time"):
                 ts = float(packet.time)
@@ -305,6 +311,7 @@ def replay_pcap(pcap_file):
             
     except Exception as e: 
         print(f"❌ Error reading PCAP: {e}")
+        with open("debug.log", "a") as f: f.write(f"Error: {e}\n")
         
     ENGINE_STATE['running'] = False
     print("🟣 PCAP replay finished")

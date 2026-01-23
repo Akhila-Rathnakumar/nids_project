@@ -11,6 +11,19 @@ A complete AI-based Network Intrusion Detection System featuring a modern React 
 - **Dual Mode**: Live network capture or PCAP simulation.
 - **Security**: Admin authentication and secure API endpoints.
 
+## 🆕 Advanced Detection Features
+
+| Feature | Description |
+|---------|-------------|
+| **HTTP Flood Detection** | Detects excessive HTTP requests per IP (Layer 7) |
+| **Multi-Vector Attack** | Identifies combined attack types (SYN + UDP = MULTI_VECTOR) |
+| **IP Reputation Scoring** | Tracks threat score per IP (LOW/MEDIUM/HIGH risk) |
+| **Severity Classification** | Assigns LOW, MEDIUM, HIGH, CRITICAL based on behavior |
+| **Simulated Mitigation** | Marks IPs as THROTTLED, BLOCKED, or BLACKHOLED (no real blocking) |
+| **Mitigation Dashboard** | Visual table showing flagged IPs and mitigation status |
+
+> ⚠️ **Note**: All mitigation is **SIMULATED** for demonstration purposes. No real traffic blocking occurs.
+
 ## 📋 Prerequisites
 
 - **Node.js** (v16+) & **npm**

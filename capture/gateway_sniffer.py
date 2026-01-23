@@ -47,12 +47,98 @@ UDP_WINDOW_SEC = 1.0; UDP_THRESHOLD = 200
 ICMP_WINDOW_SEC = 1.0; ICMP_THRESHOLD = 200
 PORTSCAN_WINDOW_SEC = 5.0; PORTSCAN_THRESHOLD = 20
 BRUTE_WINDOW_SEC = 10.0; BRUTE_THRESHOLD = 10
+HTTP_WINDOW_SEC = 1.0; HTTP_THRESHOLD = 100  # NEW: HTTP Flood threshold
 
 syn_tracker = defaultdict(lambda: deque())
 udp_tracker = defaultdict(lambda: deque())
 icmp_tracker = defaultdict(lambda: deque())
 portscan_tracker = defaultdict(lambda: defaultdict(deque))
 bruteforce_tracker = defaultdict(lambda: deque())
+http_tracker = defaultdict(lambda: deque())  # NEW: HTTP Flood tracker
+
+# =========================
+# NEW: IP REPUTATION SYSTEM
+# =========================
+ip_reputation = defaultdict(lambda: {"score": 0, "level": "LOW", "alerts": 0, "last_seen": 0})
+
+def update_ip_reputation(src_ip, alert_type):
+    """Increment threat score for an IP based on suspicious activity."""
+    rep = ip_reputation[src_ip]
+    rep["alerts"] += 1
+    rep["score"] = min(rep["score"] + 15, 100)  # Cap at 100
+    rep["last_seen"] = time.time()
+    
+    # Classify risk level
+    if rep["score"] >= 70: rep["level"] = "HIGH"
+    elif rep["score"] >= 40: rep["level"] = "MEDIUM"
+    else: rep["level"] = "LOW"
+    
+    return rep["level"]
+
+# =========================
+# NEW: MULTI-VECTOR DETECTION
+# =========================
+active_attacks = defaultdict(lambda: {"types": set(), "first_seen": 0})  # {dst_ip: {types, first_seen}}
+MULTI_VECTOR_WINDOW = 5.0  # seconds
+
+def check_multi_vector(dst_ip, attack_type):
+    """Detect if multiple attack types are targeting the same destination."""
+    now = time.time()
+    record = active_attacks[dst_ip]
+    
+    # Reset if window expired
+    if now - record["first_seen"] > MULTI_VECTOR_WINDOW:
+        record["types"] = set()
+        record["first_seen"] = now
+    
+    record["types"].add(attack_type)
+    
+    if len(record["types"]) >= 2:
+        return True  # Multi-vector detected
+    return False
+
+# =========================
+# NEW: SEVERITY CLASSIFICATION
+# =========================
+def calculate_severity(attack_type, src_ip, pps=0):
+    """Calculate severity based on attack type, reputation, and packet rate."""
+    rep_score = ip_reputation[src_ip]["score"]
+    
+    if attack_type in ["DDOS", "MULTI_VECTOR"] or rep_score >= 70 or pps > 1000:
+        return "CRITICAL"
+    elif attack_type in ["SYN", "UDP", "HTTP_FLOOD"] or rep_score >= 40 or pps > 500:
+        return "HIGH"
+    elif pps > 100:
+        return "MEDIUM"
+    return "LOW"
+
+# =========================
+# NEW: SIMULATED MITIGATION (NO REAL BLOCKING)
+# =========================
+mitigation_status = {}  # {ip: {"action": str, "time": float, "reason": str}}
+
+def apply_simulated_mitigation(src_ip, severity, attack_type):
+    """Mark IP with simulated mitigation action (dashboard display only)."""
+    now = time.time()
+    
+    if severity == "CRITICAL":
+        action = "BLACKHOLED"
+    elif severity == "HIGH":
+        action = "BLOCKED"
+    elif severity == "MEDIUM":
+        action = "THROTTLED"
+    else:
+        return None  # No mitigation for LOW severity
+    
+    mitigation_status[src_ip] = {
+        "action": action,
+        "time": now,
+        "reason": attack_type,
+        "severity": severity
+    }
+    
+    print(f"🛡️ SIMULATED MITIGATION: {src_ip} → {action} (reason: {attack_type})")
+    return action
 
 # =========================
 # STATE MANAGEMENT
@@ -104,21 +190,37 @@ def log_event(message, protocol="N/A", severity="INFO", alert_type=None, dst_ip=
             "threat_score": 1.0 if severity == "CRITICAL" else 0.8
         })
 
-def raise_alert(alert_type, dst_ip, protocol=None):
+def raise_alert(alert_type, dst_ip, protocol=None, src_ip=None):
     global current_state, ddos_active, last_alert_time
     now = time.time()
     last_alert_time = now
     
     if alert_type == "PORTSCAN" and protocol == "UDP": alert_type = "UDP_FLOOD"
+    
+    # NEW: Update IP reputation
+    if src_ip:
+        rep_level = update_ip_reputation(src_ip, alert_type)
+    
+    # NEW: Check for multi-vector attack
+    is_multi = check_multi_vector(dst_ip, alert_type)
+    if is_multi and alert_type != "MULTI_VECTOR":
+        raise_alert("MULTI_VECTOR", dst_ip, "MULTI", src_ip)
+    
+    # NEW: Calculate severity
+    severity = calculate_severity(alert_type, src_ip or "0.0.0.0")
+    
+    # NEW: Apply simulated mitigation
+    if src_ip:
+        apply_simulated_mitigation(src_ip, severity, alert_type)
 
     key = (alert_type, dst_ip)
     q = alert_history[key]; q.append(now)
     while q and (now - q[0]) > ALERT_ESCALATION_WINDOW: q.popleft()
 
-    log_event(f"{alert_type} targeting {dst_ip}", protocol or "TCP", "HIGH", alert_type, dst_ip)
+    log_event(f"{alert_type} targeting {dst_ip}", protocol or "TCP", severity, alert_type, dst_ip)
 
     if current_state == "NORMAL":
-        print(f"⚠️ THREAT DETECTED → type={alert_type} dst={dst_ip}")
+        print(f"⚠️ THREAT DETECTED → type={alert_type} dst={dst_ip} severity={severity}")
         current_state = "THREAT"
         update_engine_state()
         return
@@ -180,7 +282,13 @@ def packet_handler(packet):
         if tcp.flags == "S":
             q = syn_tracker[dst]; q.append(now)
             while q and (now - q[0]) > SYN_WINDOW_SEC: q.popleft()
-            if len(q) >= SYN_THRESHOLD: raise_alert("SYN", dst, "TCP")
+            if len(q) >= SYN_THRESHOLD: raise_alert("SYN", dst, "TCP", src)
+        
+        # NEW: HTTP Flood Detection (ports 80, 443, 8080)
+        if dport in [80, 443, 8080]:
+            q = http_tracker[src]; q.append(now)
+            while q and (now - q[0]) > HTTP_WINDOW_SEC: q.popleft()
+            if len(q) >= HTTP_THRESHOLD: raise_alert("HTTP_FLOOD", dst, "HTTP", src)
             
     elif UDP in packet:
         proto = "UDP"; metrics["protocols"]["UDP"] += 1
@@ -188,20 +296,20 @@ def packet_handler(packet):
         metrics["dst_ports"][f"UDP/{dport}"] += 1
         q = udp_tracker[dst]; q.append(now)
         while q and (now - q[0]) > UDP_WINDOW_SEC: q.popleft()
-        if len(q) >= UDP_THRESHOLD: raise_alert("UDP", dst, "UDP")
+        if len(q) >= UDP_THRESHOLD: raise_alert("UDP", dst, "UDP", src)
         
     elif ICMP in packet:
         proto = "ICMP"; metrics["protocols"]["ICMP"] += 1
         q = icmp_tracker[dst]; q.append(now)
         while q and (now - q[0]) > ICMP_WINDOW_SEC: q.popleft()
-        if len(q) >= ICMP_THRESHOLD: raise_alert("ICMP", dst, "ICMP")
+        if len(q) >= ICMP_THRESHOLD: raise_alert("ICMP", dst, "ICMP", src)
     else:
         metrics["protocols"]["OTHER"] += 1
 
     if proto in ["TCP", "UDP"] and sport >= 1024:
         q = portscan_tracker[src][dst]; q.append((dport, now))
         while q and (now - q[0][1]) > PORTSCAN_WINDOW_SEC: q.popleft()
-        if len({p for p, _ in q}) >= PORTSCAN_THRESHOLD: raise_alert("PORTSCAN", dst, proto)
+        if len({p for p, _ in q}) >= PORTSCAN_THRESHOLD: raise_alert("PORTSCAN", dst, proto, src)
 
     pkt_data = {"ip": {"src": src, "dst": dst}, "sport": sport, "dport": dport, "proto": proto}
     key = flow_key(pkt_data)

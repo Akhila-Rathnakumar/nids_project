@@ -245,6 +245,45 @@ def api_dashboard_alerts():
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
+@app.route('/api/dashboard/mitigation')
+def api_dashboard_mitigation():
+    """NEW: Returns IP reputation scores and simulated mitigation status."""
+    try:
+        from capture.gateway_sniffer import ip_reputation, mitigation_status
+        
+        # Convert defaultdict to regular dict for JSON
+        reputation_data = {}
+        for ip, data in ip_reputation.items():
+            reputation_data[ip] = {
+                "score": data["score"],
+                "level": data["level"],
+                "alerts": data["alerts"]
+            }
+        
+        # Only show IPs with mitigation applied
+        mitigation_data = {}
+        for ip, data in mitigation_status.items():
+            mitigation_data[ip] = {
+                "action": data["action"],
+                "reason": data["reason"],
+                "severity": data["severity"]
+            }
+        
+        return jsonify({
+            'success': True,
+            'data': {
+                'ip_reputation': reputation_data,
+                'mitigation': mitigation_data,
+                'summary': {
+                    'total_flagged': len(reputation_data),
+                    'high_risk': sum(1 for r in reputation_data.values() if r['level'] == 'HIGH'),
+                    'mitigated': len(mitigation_data)
+                }
+            }
+        })
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
 @app.route('/api/admin/settings', methods=['GET', 'POST'])
 @login_required
 def api_admin_settings():

@@ -14,7 +14,7 @@ import {
     Filler
 } from 'chart.js';
 import axios from 'axios';
-import { Activity, Shield, AlertTriangle, Radio } from 'lucide-react';
+import { Activity, Shield, AlertTriangle, Radio, Ban } from 'lucide-react';
 
 ChartJS.register(
     CategoryScale,
@@ -44,6 +44,7 @@ export default function Dashboard() {
     const [portData, setPortData] = useState({ labels: [], datasets: [] });
     const [sizeData, setSizeData] = useState({ labels: [], datasets: [] });
     const [events, setEvents] = useState([]);
+    const [mitigation, setMitigation] = useState({ ip_reputation: {}, mitigation: {}, summary: {} });
 
     useEffect(() => {
         fetchData();
@@ -73,6 +74,12 @@ export default function Dashboard() {
             const eventsRes = await axios.get('/api/dashboard/events');
             if (eventsRes.data.success) {
                 setEvents(eventsRes.data.data);
+            }
+
+            // 4. NEW: Mitigation Status
+            const mitigationRes = await axios.get('/api/dashboard/mitigation');
+            if (mitigationRes.data.success) {
+                setMitigation(mitigationRes.data.data);
             }
         } catch (err) {
             console.error("Dashboard fetch error:", err);
@@ -307,6 +314,70 @@ export default function Dashboard() {
                             ))
                         )}
                     </div>
+                </div>
+            </div>
+
+            {/* NEW: Mitigation & IP Reputation Panel */}
+            <div className="glass-panel p-6">
+                <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
+                    <Ban className="mr-2 text-red-500" size={20} /> Simulated Mitigation Status
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                    <div className="bg-white/5 p-4 rounded-xl border border-white/10 text-center">
+                        <p className="text-2xl font-bold text-white">{mitigation.summary?.total_flagged || 0}</p>
+                        <p className="text-xs text-gray-400 uppercase tracking-wider">Flagged IPs</p>
+                    </div>
+                    <div className="bg-red-500/10 p-4 rounded-xl border border-red-500/30 text-center">
+                        <p className="text-2xl font-bold text-red-400">{mitigation.summary?.high_risk || 0}</p>
+                        <p className="text-xs text-gray-400 uppercase tracking-wider">High Risk</p>
+                    </div>
+                    <div className="bg-purple-500/10 p-4 rounded-xl border border-purple-500/30 text-center">
+                        <p className="text-2xl font-bold text-purple-400">{mitigation.summary?.mitigated || 0}</p>
+                        <p className="text-xs text-gray-400 uppercase tracking-wider">Mitigated</p>
+                    </div>
+                </div>
+
+                <div className="overflow-x-auto max-h-64 custom-scrollbar">
+                    <table className="w-full text-left text-sm">
+                        <thead className="bg-white/5 sticky top-0">
+                            <tr>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">IP Address</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Risk Level</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Score</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Action</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Reason</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/5">
+                            {Object.keys(mitigation.mitigation || {}).length === 0 ? (
+                                <tr><td colSpan="5" className="p-4 text-center text-gray-500">No mitigated IPs</td></tr>
+                            ) : (
+                                Object.entries(mitigation.mitigation || {}).map(([ip, data]) => (
+                                    <tr key={ip} className="hover:bg-white/5">
+                                        <td className="p-3 font-mono text-gray-300">{ip}</td>
+                                        <td className="p-3">
+                                            <span className={`px-2 py-1 rounded-full text-xs font-bold ${mitigation.ip_reputation?.[ip]?.level === 'HIGH' ? 'bg-red-500/20 text-red-300' :
+                                                    mitigation.ip_reputation?.[ip]?.level === 'MEDIUM' ? 'bg-amber-500/20 text-amber-300' :
+                                                        'bg-green-500/20 text-green-300'
+                                                }`}>
+                                                {mitigation.ip_reputation?.[ip]?.level || 'LOW'}
+                                            </span>
+                                        </td>
+                                        <td className="p-3 text-white font-bold">{mitigation.ip_reputation?.[ip]?.score || 0}</td>
+                                        <td className="p-3">
+                                            <span className={`px-2 py-1 rounded text-xs font-bold ${data.action === 'BLACKHOLED' ? 'bg-red-600 text-white' :
+                                                    data.action === 'BLOCKED' ? 'bg-orange-500 text-white' :
+                                                        'bg-yellow-500 text-black'
+                                                }`}>
+                                                {data.action}
+                                            </span>
+                                        </td>
+                                        <td className="p-3 text-gray-400">{data.reason}</td>
+                                    </tr>
+                                ))
+                            )}
+                        </tbody>
+                    </table>
                 </div>
             </div>
         </div>

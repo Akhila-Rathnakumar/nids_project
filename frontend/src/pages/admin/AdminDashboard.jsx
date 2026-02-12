@@ -79,6 +79,12 @@ export default function AdminDashboard() {
         };
 
         try {
+            // If already monitoring, stop first for a clean restart
+            if (monitorStatus.monitoring) {
+                await axios.post('/api/monitor/stop');
+                // Brief wait for backend thread cleanup
+                await new Promise(resolve => setTimeout(resolve, 500));
+            }
             const res = await axios.post('/api/monitor/start', payload);
             if (res.data.success) {
                 refreshMonitorStatus();
@@ -165,8 +171,8 @@ export default function AdminDashboard() {
                         )}
 
                         <div className="flex space-x-4 pt-2">
-                            <button onClick={handleStart} disabled={monitorStatus.monitoring} className="flex-1 bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 disabled:from-gray-700 disabled:to-gray-800 disabled:text-gray-500 text-white py-3 rounded-xl font-bold shadow-lg hover:shadow-blue-500/20 hover:-translate-y-0.5 transition-all flex items-center justify-center space-x-2">
-                                <Play size={18} fill="currentColor" /> <span>Start Monitoring</span>
+                            <button onClick={handleStart} className="flex-1 bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 text-white py-3 rounded-xl font-bold shadow-lg hover:shadow-blue-500/20 hover:-translate-y-0.5 transition-all flex items-center justify-center space-x-2">
+                                <Play size={18} fill="currentColor" /> <span>{monitorStatus.monitoring ? 'Restart Monitoring' : 'Start Monitoring'}</span>
                             </button>
                             <button onClick={handleStop} disabled={!monitorStatus.monitoring} className="flex-1 bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 disabled:from-gray-700 disabled:to-gray-800 disabled:text-gray-500 text-white py-3 rounded-xl font-bold shadow-lg hover:shadow-red-500/20 hover:-translate-y-0.5 transition-all flex items-center justify-center space-x-2">
                                 <Square size={18} fill="currentColor" /> <span>Stop Monitoring</span>

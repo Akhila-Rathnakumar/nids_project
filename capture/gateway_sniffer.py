@@ -1,7 +1,7 @@
 import time
 import threading
 from collections import defaultdict, deque, Counter
-from scapy.all import sniff, IP, TCP, UDP, ICMP, rdpcap, Ether
+from scapy.all import sniff, IP, TCP, UDP, ICMP, rdpcap, Ether, PcapReader
 from flow_engine.flow_builder import flow_key, update_flow, expire_flows, flows
 from flow_engine.aggregator import update_aggregate, is_ddos_by_flow_count, reset_aggregates
 from inference.threat_inference import predict_threat
@@ -389,13 +389,13 @@ def replay_pcap(pcap_file):
     print(f"🟣 PCAP replay started: {pcap_file}", flush=True)
     with open("debug.log", "a") as f: f.write(f"Replay started: {pcap_file}\n")
     try:
-        packets = rdpcap(pcap_file)
-        with open("debug.log", "a") as f: f.write(f"Loaded {len(packets)} packets\n")
-        print(f"🟣 Loaded {len(packets)} packets. Starting replay loop...", flush=True)
+        # Use PcapReader for incremental reading — stop works instantly
+        reader = PcapReader(pcap_file)
+        print(f"🟣 Streaming packets from file. Starting replay loop...", flush=True)
         
         last_ts = None
         count = 0
-        for packet in packets:
+        for packet in reader:
             if stop_sniffing.is_set(): 
                 print("🛑 Manual Stop")
                 with open("debug.log", "a") as f: f.write("Manual Stop\n")
@@ -416,6 +416,8 @@ def replay_pcap(pcap_file):
             
             # Force update more often
             if metrics["packets"] % 10 == 0: update_engine_state()
+
+        reader.close()
             
     except Exception as e: 
         print(f"❌ Error reading PCAP: {e}")

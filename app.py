@@ -65,9 +65,10 @@ def run_sniffer_thread(mode, interface, pcap_file):
 
 def safe_start_monitor(mode, interface, pcap_file):
     global monitor_thread
+    # Auto-stop any running monitor before starting a new one
     if monitor_thread and monitor_thread.is_alive():
-        print("⚠️ Monitor already running.")
-        return False
+        print("⚠️ Monitor already running. Force-stopping before restart...")
+        safe_stop_monitor()
 
     traffic_monitor.monitoring = True
     # Start stats collector in background
@@ -89,9 +90,14 @@ def safe_start_monitor(mode, interface, pcap_file):
     return True
 
 def safe_stop_monitor():
+    global monitor_thread
     if hasattr(signal_stop_sniffing, 'set'):
         signal_stop_sniffing.set()
     traffic_monitor.monitoring = False
+    # Wait for the thread to actually terminate
+    if monitor_thread and monitor_thread.is_alive():
+        monitor_thread.join(timeout=5)
+    monitor_thread = None
     return True
 
 # =========================

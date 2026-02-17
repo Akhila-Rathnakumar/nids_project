@@ -26,6 +26,18 @@ ENGINE_STATE = {
 EVENT_LOG = deque(maxlen=50)
 PENDING_ALERTS = deque()
 
+# NEW: Live Packet Inspector — stores last N flows with ML scores
+ACTIVE_FLOWS_DETAIL = deque(maxlen=50)
+
+# NEW: Incident Timeline — tracks alert lifecycle
+INCIDENT_TIMELINE = {
+    "start_time": None,
+    "escalation_time": None,
+    "recovery_time": None,
+    "current_incident_type": None,
+    "history": deque(maxlen=10)  # last 10 incidents
+}
+
 # Global Metrics
 metrics = {
     "packets": 0,
@@ -181,7 +193,10 @@ def log_event(message, protocol="N/A", severity="INFO", alert_type=None, dst_ip=
     timestamp = time.strftime("%H:%M:%S")
     EVENT_LOG.append({
         "timestamp": timestamp, "message": message,
-        "protocol": protocol, "severity": severity
+        "protocol": protocol, "severity": severity,
+        "start_time": INCIDENT_TIMELINE.get("start_time"),
+        "escalation_time": INCIDENT_TIMELINE.get("escalation_time"),
+        "recovery_time": INCIDENT_TIMELINE.get("recovery_time")
     })
     if severity in ["HIGH", "CRITICAL"] and alert_type:
         PENDING_ALERTS.append({
@@ -221,6 +236,11 @@ def raise_alert(alert_type, dst_ip, protocol=None, src_ip=None):
 
     if current_state == "NORMAL":
         print(f"⚠️ THREAT DETECTED → type={alert_type} dst={dst_ip} severity={severity}")
+        # NEW: Record incident start
+        INCIDENT_TIMELINE["start_time"] = time.strftime("%H:%M:%S")
+        INCIDENT_TIMELINE["escalation_time"] = None
+        INCIDENT_TIMELINE["recovery_time"] = None
+        INCIDENT_TIMELINE["current_incident_type"] = alert_type
         current_state = "THREAT"
         update_engine_state()
         return
@@ -228,6 +248,9 @@ def raise_alert(alert_type, dst_ip, protocol=None, src_ip=None):
     if current_state == "THREAT" and len(q) >= DDOS_CONFIRM_COUNT:
         if not ddos_active:
             print(f"🔥 DDOS ATTACK CONFIRMED → type={alert_type} dst={dst_ip}")
+            # NEW: Record escalation point
+            INCIDENT_TIMELINE["escalation_time"] = time.strftime("%H:%M:%S")
+            INCIDENT_TIMELINE["current_incident_type"] = "DDOS"
             ddos_active = True
             current_state = "DDOS"
             update_engine_state()
@@ -239,6 +262,14 @@ def normal_state_heartbeat():
         # Auto-Reset Logic
         if current_state != "NORMAL" and (time.time() - last_alert_time > RESET_TIMEOUT):
             print("✅ Auto-resetting state to NORMAL")
+            # NEW: Record recovery time and archive incident
+            INCIDENT_TIMELINE["recovery_time"] = time.strftime("%H:%M:%S")
+            INCIDENT_TIMELINE["history"].append({
+                "start_time": INCIDENT_TIMELINE["start_time"],
+                "escalation_time": INCIDENT_TIMELINE["escalation_time"],
+                "recovery_time": INCIDENT_TIMELINE["recovery_time"],
+                "incident_type": INCIDENT_TIMELINE["current_incident_type"]
+            })
             current_state = "NORMAL"
             ddos_active = False
             
@@ -333,14 +364,43 @@ def handle_expired_flow(flow):
         if len(q) >= BRUTE_THRESHOLD: raise_alert("BRUTEFORCE", flow["dst_ip"])
 
     score = predict_threat(flow, return_score=True)
-    if score >= 0.7: raise_alert("ML_THREAT", flow["dst_ip"])
+    ddos_pred = predict_ddos(flow)
+    detection_reason = None
+    if score >= 0.7:
+        raise_alert("ML_THREAT", flow["dst_ip"])
+        detection_reason = f"ML Threat (score={score:.3f})"
 
     update_aggregate(flow)
-    is_ddos, _ = is_ddos_by_flow_count(flow["dst_ip"])
-    if is_ddos: raise_alert("VOLUMETRIC", flow["dst_ip"])
+    is_ddos_flag, _ = is_ddos_by_flow_count(flow["dst_ip"])
+    if is_ddos_flag:
+        raise_alert("VOLUMETRIC", flow["dst_ip"])
+        detection_reason = (detection_reason or "") + " | Volumetric DDoS"
+
+    # NEW: Store flow detail for Live Packet Inspector
+    duration = flow["duration"]
+    ACTIVE_FLOWS_DETAIL.append({
+        "src_ip": flow["src_ip"],
+        "dst_ip": flow["dst_ip"],
+        "src_port": flow.get("src_port", 0),
+        "dst_port": flow.get("dst_port", 0),
+        "protocol": flow["protocol"],
+        "duration": round(duration, 4),
+        "packet_count": flow["packet_count"],
+        "byte_count": flow["byte_count"],
+        "features": {
+            "duration": round(duration, 4),
+            "packet_rate": round(flow["packet_count"] / duration, 2),
+            "byte_rate": round(flow["byte_count"] / duration, 2),
+            "protocol_tcp": 1 if flow["protocol"] == "TCP" else 0
+        },
+        "threat_probability": round(float(score), 4),
+        "ddos_probability": round(float(ddos_pred), 4),
+        "detection_reason": detection_reason or "Normal traffic",
+        "timestamp": time.strftime("%H:%M:%S")
+    })
 
     if current_state == "DDOS":
-        if predict_ddos(flow) != 1:
+        if ddos_pred != 1:
             current_state = "THREAT"; ddos_active = False; update_engine_state()
 
     if current_state != "NORMAL" and (now - last_state_log >= LOG_INTERVAL):

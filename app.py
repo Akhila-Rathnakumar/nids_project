@@ -14,6 +14,7 @@ from flask_cors import CORS
 
 # --- IMPORTS ---
 from capture.gateway_sniffer import start_sniffing, replay_pcap, stop_sniffing as signal_stop_sniffing
+from capture.gateway_sniffer import ACTIVE_FLOWS_DETAIL, INCIDENT_TIMELINE
 from models.db import Database
 from utils.email_service import EmailService
 from utils.detection_service import DetectionService
@@ -240,14 +241,44 @@ def api_dashboard_traffic():
 
 @app.route('/api/dashboard/events')
 def api_dashboard_events():
-    return jsonify({'success': True, 'data': traffic_monitor.get_event_log(50)})
+    events = traffic_monitor.get_event_log(50)
+    return jsonify({
+        'success': True, 
+        'data': events,
+        'timeline': {
+            'start_time': INCIDENT_TIMELINE.get('start_time'),
+            'escalation_time': INCIDENT_TIMELINE.get('escalation_time'),
+            'recovery_time': INCIDENT_TIMELINE.get('recovery_time'),
+            'incident_type': INCIDENT_TIMELINE.get('current_incident_type'),
+            'history': list(INCIDENT_TIMELINE.get('history', []))
+        }
+    })
 
 @app.route('/api/dashboard/alerts')
 def api_dashboard_alerts():
     try:
         minutes = int(request.args.get('minutes', 60))
-        alerts = db.get_recent_alerts(minutes)
+        alert_type = request.args.get('type')
+        severity = request.args.get('severity')
+        ip = request.args.get('ip')
+        
+        if alert_type or severity or ip:
+            alerts = db.get_filtered_alerts(
+                alert_type=alert_type, severity=severity, ip=ip, limit=200
+            )
+        else:
+            alerts = db.get_recent_alerts(minutes)
         return jsonify({'success': True, 'data': alerts})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/dashboard/flows')
+def api_dashboard_flows():
+    """Returns recent flow details for the Live Packet Inspector."""
+    try:
+        flows_list = list(ACTIVE_FLOWS_DETAIL)
+        flows_list.reverse()  # newest first
+        return jsonify({'success': True, 'data': flows_list})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -313,9 +344,16 @@ def api_admin_settings():
 def api_admin_alerts_list():
     try:
         limit = int(request.args.get('limit', 100))
-        # Support basic filters if needed involved in get_alerts or new method
-        # For now using get_alerts with limit
-        alerts = db.get_alerts(limit)
+        alert_type = request.args.get('type')
+        severity = request.args.get('severity')
+        ip = request.args.get('ip')
+        
+        if alert_type or severity or ip:
+            alerts = db.get_filtered_alerts(
+                alert_type=alert_type, severity=severity, ip=ip, limit=limit
+            )
+        else:
+            alerts = db.get_alerts(limit)
         return jsonify({'success': True, 'data': alerts, 'count': len(alerts)})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500

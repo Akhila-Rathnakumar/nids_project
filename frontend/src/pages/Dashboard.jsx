@@ -14,7 +14,7 @@ import {
     Filler
 } from 'chart.js';
 import axios from 'axios';
-import { Activity, Shield, AlertTriangle, Radio, Ban } from 'lucide-react';
+import { Activity, Shield, AlertTriangle, Radio, Ban, Search, X, Eye, Clock, Zap, CheckCircle } from 'lucide-react';
 
 ChartJS.register(
     CategoryScale,
@@ -46,6 +46,19 @@ export default function Dashboard() {
     const [events, setEvents] = useState([]);
     const [mitigation, setMitigation] = useState({ ip_reputation: {}, mitigation: {}, summary: {} });
 
+    // NEW: Incident Timeline
+    const [timeline, setTimeline] = useState({
+        start_time: null,
+        escalation_time: null,
+        recovery_time: null,
+        incident_type: null,
+        history: []
+    });
+
+    // NEW: Live Packet Inspector
+    const [flowsData, setFlowsData] = useState([]);
+    const [selectedFlow, setSelectedFlow] = useState(null);
+
     useEffect(() => {
         fetchData();
         const interval = setInterval(fetchData, 3000);
@@ -70,16 +83,25 @@ export default function Dashboard() {
                 updateTrafficCharts(trafficRes.data.data);
             }
 
-            // 3. Events
+            // 3. Events + Timeline
             const eventsRes = await axios.get('/api/dashboard/events');
             if (eventsRes.data.success) {
                 setEvents(eventsRes.data.data);
+                if (eventsRes.data.timeline) {
+                    setTimeline(eventsRes.data.timeline);
+                }
             }
 
-            // 4. NEW: Mitigation Status
+            // 4. Mitigation Status
             const mitigationRes = await axios.get('/api/dashboard/mitigation');
             if (mitigationRes.data.success) {
                 setMitigation(mitigationRes.data.data);
+            }
+
+            // 5. NEW: Live Flows for Packet Inspector
+            const flowsRes = await axios.get('/api/dashboard/flows');
+            if (flowsRes.data.success) {
+                setFlowsData(flowsRes.data.data);
             }
         } catch (err) {
             console.error("Dashboard fetch error:", err);
@@ -89,14 +111,13 @@ export default function Dashboard() {
     const updateTrafficCharts = (data) => {
         if (!data.timestamps) return;
 
-        // Traffic Line Chart
         setTrafficData({
             labels: data.timestamps,
             datasets: [
                 {
                     label: 'Packets',
                     data: data.packets,
-                    borderColor: '#2563eb', // blue-600
+                    borderColor: '#2563eb',
                     backgroundColor: 'rgba(37, 99, 235, 0.1)',
                     tension: 0.4,
                     fill: true
@@ -105,7 +126,7 @@ export default function Dashboard() {
                     axis: 'y1',
                     label: 'Bytes',
                     data: data.bytes,
-                    borderColor: '#10b981', // emerald-500
+                    borderColor: '#10b981',
                     backgroundColor: 'rgba(16, 185, 129, 0.1)',
                     tension: 0.4,
                     fill: true
@@ -113,13 +134,12 @@ export default function Dashboard() {
             ]
         });
 
-        // Threat Line Chart
         setThreatData({
             labels: data.timestamps,
             datasets: [{
                 label: 'Threat Probability',
                 data: data.threat_probability || new Array(data.timestamps.length).fill(0),
-                borderColor: '#f59e0b', // amber-500
+                borderColor: '#f59e0b',
                 backgroundColor: 'rgba(245, 158, 11, 0.2)',
                 tension: 0.4,
                 fill: true
@@ -131,14 +151,9 @@ export default function Dashboard() {
         if (!dist) return;
         const labels = Object.keys(dist);
         const data = Object.values(dist);
-
         setProtocolData({
             labels,
-            datasets: [{
-                data,
-                backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'],
-                borderWidth: 0
-            }]
+            datasets: [{ data, backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6'], borderWidth: 0 }]
         });
     };
 
@@ -148,13 +163,7 @@ export default function Dashboard() {
         const data = Object.values(sources);
         setSourceData({
             labels,
-            datasets: [{
-                label: 'Packets',
-                data,
-                backgroundColor: 'rgba(59, 130, 246, 0.5)',
-                borderColor: '#3b82f6',
-                borderWidth: 1
-            }]
+            datasets: [{ label: 'Packets', data, backgroundColor: 'rgba(59, 130, 246, 0.5)', borderColor: '#3b82f6', borderWidth: 1 }]
         });
     };
 
@@ -164,13 +173,7 @@ export default function Dashboard() {
         const data = Object.values(ports);
         setPortData({
             labels,
-            datasets: [{
-                label: 'Packets',
-                data,
-                backgroundColor: 'rgba(168, 85, 247, 0.5)',
-                borderColor: '#a855f7',
-                borderWidth: 1
-            }]
+            datasets: [{ label: 'Packets', data, backgroundColor: 'rgba(168, 85, 247, 0.5)', borderColor: '#a855f7', borderWidth: 1 }]
         });
     };
 
@@ -180,21 +183,31 @@ export default function Dashboard() {
         const data = Object.values(sizes);
         setSizeData({
             labels,
-            datasets: [{
-                data,
-                backgroundColor: ['#10b981', '#f59e0b', '#ef4444'],
-                borderWidth: 0
-            }]
+            datasets: [{ data, backgroundColor: ['#10b981', '#f59e0b', '#ef4444'], borderWidth: 0 }]
         });
     };
 
-    // Helper for status colors
     const getStatusColor = (status) => {
         if (status === 'NORMAL') return 'text-green-500';
         if (status === 'THREAT') return 'text-amber-500';
         if (status === 'DDOS') return 'text-red-500';
         return 'text-gray-500';
     };
+
+    const getProbColor = (prob) => {
+        if (prob >= 0.7) return 'text-red-400';
+        if (prob >= 0.4) return 'text-amber-400';
+        return 'text-green-400';
+    };
+
+    const getProbBg = (prob) => {
+        if (prob >= 0.7) return 'bg-red-500';
+        if (prob >= 0.4) return 'bg-amber-500';
+        return 'bg-green-500';
+    };
+
+    const hasActiveIncident = timeline.start_time && !timeline.recovery_time;
+    const hasRecentIncident = timeline.start_time !== null;
 
     return (
         <div className="space-y-8">
@@ -205,6 +218,72 @@ export default function Dashboard() {
                 <StatusCard title="Threat Score" value={stats.threat_score.toFixed(3)} icon={<Shield size={24} />} color="text-amber-400" />
                 <StatusCard title="DDoS Risk" value={stats.ddos_risk.toFixed(3)} icon={<AlertTriangle size={24} />} color="text-red-400" />
             </div>
+
+            {/* === NEW: Incident Timeline === */}
+            {hasRecentIncident && (
+                <div className="glass-panel p-6">
+                    <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
+                        <Clock className="mr-2 text-cyan-400" size={20} /> Incident Timeline
+                        {hasActiveIncident && (
+                            <span className="ml-3 px-3 py-1 text-xs font-bold bg-red-500/20 text-red-300 rounded-full border border-red-500/30 animate-pulse">
+                                ACTIVE
+                            </span>
+                        )}
+                    </h3>
+
+                    <div className="relative flex items-center justify-between px-4">
+                        {/* Connecting Line */}
+                        <div className="absolute top-1/2 left-8 right-8 h-0.5 bg-gradient-to-r from-green-500 via-amber-500 to-red-500 opacity-30 -translate-y-1/2 rounded-full"></div>
+
+                        {/* Start Time */}
+                        <TimelineMarker
+                            icon={<Clock size={18} />}
+                            label="Start Time"
+                            time={timeline.start_time}
+                            color="green"
+                            active={!!timeline.start_time}
+                        />
+
+                        {/* Escalation Point */}
+                        <TimelineMarker
+                            icon={<Zap size={18} />}
+                            label="Escalation"
+                            time={timeline.escalation_time}
+                            color="amber"
+                            active={!!timeline.escalation_time}
+                            subtitle={timeline.incident_type === 'DDOS' ? 'DDoS Confirmed' : null}
+                        />
+
+                        {/* Recovery Time */}
+                        <TimelineMarker
+                            icon={<CheckCircle size={18} />}
+                            label="Recovery"
+                            time={timeline.recovery_time}
+                            color="cyan"
+                            active={!!timeline.recovery_time}
+                        />
+                    </div>
+
+                    {/* Past Incidents */}
+                    {timeline.history && timeline.history.length > 0 && (
+                        <div className="mt-6 pt-4 border-t border-white/10">
+                            <p className="text-xs text-gray-500 uppercase tracking-wider mb-3">Recent Incidents</p>
+                            <div className="flex gap-3 overflow-x-auto custom-scrollbar pb-2">
+                                {timeline.history.map((inc, i) => (
+                                    <div key={i} className="flex-shrink-0 bg-white/5 rounded-xl px-4 py-2 border border-white/10 text-xs">
+                                        <span className="text-green-400">{inc.start_time}</span>
+                                        {inc.escalation_time && <span className="text-amber-400 mx-2">→ {inc.escalation_time}</span>}
+                                        <span className="text-cyan-400 mx-2">→ {inc.recovery_time}</span>
+                                        <span className={`ml-2 px-2 py-0.5 rounded-full font-bold ${inc.incident_type === 'DDOS' ? 'bg-red-500/20 text-red-300' : 'bg-amber-500/20 text-amber-300'}`}>
+                                            {inc.incident_type}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* Main Charts Row */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -231,53 +310,22 @@ export default function Dashboard() {
 
             {/* Advanced Metrics Row */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                {/* Top Sources */}
                 <div className="glass-panel p-6">
                     <h3 className="text-lg font-bold mb-6 text-white/90">Top Sources</h3>
                     <div className="h-56">
-                        <Bar
-                            data={sourceData}
-                            options={{
-                                indexAxis: 'y',
-                                responsive: true,
-                                maintainAspectRatio: false,
-                                plugins: { legend: { display: false } },
-                                scales: { x: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.1)' }, ticks: { color: 'gray' } }, y: { grid: { display: false }, ticks: { color: 'white' } } }
-                            }}
-                        />
+                        <Bar data={sourceData} options={{ indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.1)' }, ticks: { color: 'gray' } }, y: { grid: { display: false }, ticks: { color: 'white' } } } }} />
                     </div>
                 </div>
-
-                {/* Target Ports */}
                 <div className="glass-panel p-6">
                     <h3 className="text-lg font-bold mb-6 text-white/90">Target Ports</h3>
                     <div className="h-56">
-                        <Bar
-                            data={portData}
-                            options={{
-                                responsive: true,
-                                maintainAspectRatio: false,
-                                plugins: { legend: { display: false } },
-                                scales: { y: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.1)' }, ticks: { color: 'gray' } }, x: { grid: { display: false }, ticks: { color: 'white' } } }
-                            }}
-                        />
+                        <Bar data={portData} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.1)' }, ticks: { color: 'gray' } }, x: { grid: { display: false }, ticks: { color: 'white' } } } }} />
                     </div>
                 </div>
-
-                {/* Packet Sizes */}
                 <div className="glass-panel p-6">
                     <h3 className="text-lg font-bold mb-6 text-white/90">Packet Sizes</h3>
                     <div className="h-56 flex items-center justify-center">
-                        <Doughnut
-                            data={sizeData}
-                            options={{
-                                responsive: true,
-                                maintainAspectRatio: false,
-                                plugins: { legend: { position: 'right', labels: { color: 'white' } } },
-                                cutout: '70%',
-                                elements: { arc: { borderWidth: 0 } }
-                            }}
-                        />
+                        <Doughnut data={sizeData} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { color: 'white' } } }, cutout: '70%', elements: { arc: { borderWidth: 0 } } }} />
                     </div>
                 </div>
             </div>
@@ -303,7 +351,7 @@ export default function Dashboard() {
                                 <div key={i} className="flex items-start p-4 bg-white/5 rounded-xl text-sm border-l-4 border-blue-500 hover:bg-white/10 transition-colors">
                                     <div className="flex-1">
                                         <div className="flex justify-between mb-1">
-                                            <span className={`font-bold ${evt.severity === 'HIGH' ? 'text-red-400' : 'text-blue-300'}`}>
+                                            <span className={`font-bold ${evt.severity === 'HIGH' || evt.severity === 'CRITICAL' ? 'text-red-400' : 'text-blue-300'}`}>
                                                 {evt.severity || 'INFO'}
                                             </span>
                                             <span className="text-xs text-gray-400 font-mono text-opacity-70">{evt.timestamp}</span>
@@ -317,7 +365,66 @@ export default function Dashboard() {
                 </div>
             </div>
 
-            {/* NEW: Mitigation & IP Reputation Panel */}
+            {/* === NEW: Live Packet Inspector === */}
+            <div className="glass-panel p-6">
+                <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
+                    <Eye className="mr-2 text-cyan-400" size={20} /> Live Packet Inspector
+                    <span className="ml-3 text-xs text-gray-500 font-normal">Click any flow for details</span>
+                </h3>
+
+                <div className="overflow-x-auto max-h-80 custom-scrollbar">
+                    <table className="w-full text-left text-sm">
+                        <thead className="bg-white/5 sticky top-0 z-10">
+                            <tr>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Time</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Source</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Destination</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Proto</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Packets</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Bytes</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Threat</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">DDoS</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Reason</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/5">
+                            {flowsData.length === 0 ? (
+                                <tr><td colSpan="9" className="p-6 text-center text-gray-500">No flow data yet — start monitoring to see flows</td></tr>
+                            ) : (
+                                flowsData.map((flow, i) => (
+                                    <tr
+                                        key={i}
+                                        onClick={() => setSelectedFlow(flow)}
+                                        className={`hover:bg-white/10 cursor-pointer transition-colors ${flow.threat_probability >= 0.7 ? 'bg-red-500/5' : ''}`}
+                                    >
+                                        <td className="p-3 text-xs font-mono text-gray-400">{flow.timestamp}</td>
+                                        <td className="p-3 font-mono text-gray-300">{flow.src_ip}:{flow.src_port}</td>
+                                        <td className="p-3 font-mono text-gray-300">{flow.dst_ip}:{flow.dst_port}</td>
+                                        <td className="p-3">
+                                            <span className="px-2 py-0.5 rounded text-xs font-bold bg-blue-500/20 text-blue-300">{flow.protocol}</span>
+                                        </td>
+                                        <td className="p-3 text-white">{flow.packet_count}</td>
+                                        <td className="p-3 text-white">{flow.byte_count}</td>
+                                        <td className="p-3">
+                                            <span className={`font-bold ${getProbColor(flow.threat_probability)}`}>
+                                                {flow.threat_probability.toFixed(3)}
+                                            </span>
+                                        </td>
+                                        <td className="p-3">
+                                            <span className={`font-bold ${getProbColor(flow.ddos_probability)}`}>
+                                                {flow.ddos_probability.toFixed(3)}
+                                            </span>
+                                        </td>
+                                        <td className="p-3 text-xs text-gray-400 max-w-[200px] truncate">{flow.detection_reason}</td>
+                                    </tr>
+                                ))
+                            )}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            {/* Mitigation & IP Reputation Panel */}
             <div className="glass-panel p-6">
                 <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
                     <Ban className="mr-2 text-red-500" size={20} /> Simulated Mitigation Status
@@ -357,8 +464,8 @@ export default function Dashboard() {
                                         <td className="p-3 font-mono text-gray-300">{ip}</td>
                                         <td className="p-3">
                                             <span className={`px-2 py-1 rounded-full text-xs font-bold ${mitigation.ip_reputation?.[ip]?.level === 'HIGH' ? 'bg-red-500/20 text-red-300' :
-                                                    mitigation.ip_reputation?.[ip]?.level === 'MEDIUM' ? 'bg-amber-500/20 text-amber-300' :
-                                                        'bg-green-500/20 text-green-300'
+                                                mitigation.ip_reputation?.[ip]?.level === 'MEDIUM' ? 'bg-amber-500/20 text-amber-300' :
+                                                    'bg-green-500/20 text-green-300'
                                                 }`}>
                                                 {mitigation.ip_reputation?.[ip]?.level || 'LOW'}
                                             </span>
@@ -366,8 +473,8 @@ export default function Dashboard() {
                                         <td className="p-3 text-white font-bold">{mitigation.ip_reputation?.[ip]?.score || 0}</td>
                                         <td className="p-3">
                                             <span className={`px-2 py-1 rounded text-xs font-bold ${data.action === 'BLACKHOLED' ? 'bg-red-600 text-white' :
-                                                    data.action === 'BLOCKED' ? 'bg-orange-500 text-white' :
-                                                        'bg-yellow-500 text-black'
+                                                data.action === 'BLOCKED' ? 'bg-orange-500 text-white' :
+                                                    'bg-yellow-500 text-black'
                                                 }`}>
                                                 {data.action}
                                             </span>
@@ -380,9 +487,18 @@ export default function Dashboard() {
                     </table>
                 </div>
             </div>
+
+            {/* === Flow Detail Modal === */}
+            {selectedFlow && (
+                <FlowDetailModal flow={selectedFlow} onClose={() => setSelectedFlow(null)} />
+            )}
         </div>
     );
 }
+
+/* ===========================
+   COMPONENTS
+   =========================== */
 
 function StatusCard({ title, value, icon, color }) {
     return (
@@ -393,6 +509,153 @@ function StatusCard({ title, value, icon, color }) {
             </div>
             <div className={`p-4 rounded-2xl bg-white/5 border border-white/5 group-hover:scale-110 transition-transform duration-300 ${color.replace('text-', 'text-opacity-80 ')}`}>
                 {icon}
+            </div>
+        </div>
+    );
+}
+
+function TimelineMarker({ icon, label, time, color, active, subtitle }) {
+    const colorMap = {
+        green: { bg: 'bg-green-500', ring: 'ring-green-500/30', text: 'text-green-400', glow: 'shadow-green-500/20' },
+        amber: { bg: 'bg-amber-500', ring: 'ring-amber-500/30', text: 'text-amber-400', glow: 'shadow-amber-500/20' },
+        red: { bg: 'bg-red-500', ring: 'ring-red-500/30', text: 'text-red-400', glow: 'shadow-red-500/20' },
+        cyan: { bg: 'bg-cyan-500', ring: 'ring-cyan-500/30', text: 'text-cyan-400', glow: 'shadow-cyan-500/20' },
+    };
+    const c = colorMap[color] || colorMap.green;
+
+    return (
+        <div className="relative z-10 flex flex-col items-center">
+            <div className={`w-12 h-12 rounded-full flex items-center justify-center ring-4 transition-all duration-500 ${active ? `${c.bg} ${c.ring} shadow-lg ${c.glow}` : 'bg-white/10 ring-white/10'
+                }`}>
+                <span className={active ? 'text-white' : 'text-gray-500'}>{icon}</span>
+            </div>
+            <p className={`mt-2 text-xs font-bold uppercase tracking-wider ${active ? c.text : 'text-gray-600'}`}>{label}</p>
+            <p className={`text-sm font-mono font-bold ${active ? 'text-white' : 'text-gray-700'}`}>
+                {time || '--:--:--'}
+            </p>
+            {subtitle && <p className="text-xs text-amber-400/70 mt-0.5">{subtitle}</p>}
+        </div>
+    );
+}
+
+function FlowDetailModal({ flow, onClose }) {
+    const getProbColor = (prob) => {
+        if (prob >= 0.7) return 'text-red-400';
+        if (prob >= 0.4) return 'text-amber-400';
+        return 'text-green-400';
+    };
+
+    const getProbBg = (prob) => {
+        if (prob >= 0.7) return 'bg-red-500';
+        if (prob >= 0.4) return 'bg-amber-500';
+        return 'bg-green-500';
+    };
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
+            <div className="glass-panel p-8 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto border border-white/20 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center justify-between mb-6">
+                    <h3 className="text-xl font-black text-white flex items-center">
+                        <Eye className="mr-3 text-cyan-400" size={22} /> Flow Inspector
+                    </h3>
+                    <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-xl transition-colors">
+                        <X size={20} className="text-gray-400" />
+                    </button>
+                </div>
+
+                {/* Flow Identity */}
+                <div className="bg-white/5 rounded-xl p-4 mb-6 border border-white/10">
+                    <div className="grid grid-cols-2 gap-4">
+                        <div>
+                            <p className="text-xs text-gray-500 uppercase tracking-wider">Source</p>
+                            <p className="font-mono text-white font-bold">{flow.src_ip}:{flow.src_port}</p>
+                        </div>
+                        <div>
+                            <p className="text-xs text-gray-500 uppercase tracking-wider">Destination</p>
+                            <p className="font-mono text-white font-bold">{flow.dst_ip}:{flow.dst_port}</p>
+                        </div>
+                        <div>
+                            <p className="text-xs text-gray-500 uppercase tracking-wider">Protocol</p>
+                            <span className="px-3 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30">{flow.protocol}</span>
+                        </div>
+                        <div>
+                            <p className="text-xs text-gray-500 uppercase tracking-wider">Time</p>
+                            <p className="font-mono text-gray-300">{flow.timestamp}</p>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Flow Stats */}
+                <div className="mb-6">
+                    <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3">Flow Statistics</h4>
+                    <div className="grid grid-cols-3 gap-4">
+                        <StatBox label="Duration" value={`${flow.duration}s`} />
+                        <StatBox label="Packets" value={flow.packet_count} />
+                        <StatBox label="Bytes" value={flow.byte_count} />
+                    </div>
+                </div>
+
+                {/* ML Features */}
+                <div className="mb-6">
+                    <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3">ML Features</h4>
+                    <div className="grid grid-cols-2 gap-3">
+                        {flow.features && Object.entries(flow.features).map(([key, val]) => (
+                            <div key={key} className="bg-white/5 rounded-lg px-4 py-3 border border-white/5">
+                                <p className="text-xs text-gray-500">{key.replace(/_/g, ' ')}</p>
+                                <p className="text-white font-bold font-mono">{typeof val === 'number' ? val.toFixed(4) : val}</p>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+
+                {/* ML Probability Scores */}
+                <div className="mb-6">
+                    <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3">ML Probability</h4>
+                    <div className="space-y-4">
+                        <ProbabilityBar label="Threat Probability" value={flow.threat_probability} />
+                        <ProbabilityBar label="DDoS Probability" value={flow.ddos_probability} />
+                    </div>
+                </div>
+
+                {/* Detection Reason */}
+                <div>
+                    <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3">Detection Reason</h4>
+                    <div className={`p-4 rounded-xl border ${flow.detection_reason === 'Normal traffic' ? 'bg-green-500/10 border-green-500/30' : 'bg-red-500/10 border-red-500/30'}`}>
+                        <p className={`font-bold ${flow.detection_reason === 'Normal traffic' ? 'text-green-400' : 'text-red-400'}`}>
+                            {flow.detection_reason}
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function StatBox({ label, value }) {
+    return (
+        <div className="bg-white/5 rounded-xl p-4 border border-white/10 text-center">
+            <p className="text-2xl font-bold text-white">{value}</p>
+            <p className="text-xs text-gray-400 uppercase tracking-wider mt-1">{label}</p>
+        </div>
+    );
+}
+
+function ProbabilityBar({ label, value }) {
+    const percentage = Math.round(value * 100);
+    const color = value >= 0.7 ? 'bg-red-500' : value >= 0.4 ? 'bg-amber-500' : 'bg-green-500';
+    const textColor = value >= 0.7 ? 'text-red-400' : value >= 0.4 ? 'text-amber-400' : 'text-green-400';
+
+    return (
+        <div>
+            <div className="flex justify-between mb-1">
+                <span className="text-sm text-gray-300">{label}</span>
+                <span className={`text-sm font-bold font-mono ${textColor}`}>{value.toFixed(4)} ({percentage}%)</span>
+            </div>
+            <div className="w-full h-3 bg-white/10 rounded-full overflow-hidden">
+                <div
+                    className={`h-full rounded-full transition-all duration-700 ${color}`}
+                    style={{ width: `${percentage}%` }}
+                />
             </div>
         </div>
     );

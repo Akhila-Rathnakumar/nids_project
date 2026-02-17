@@ -103,6 +103,23 @@ class Database:
     def get_alerts(self, limit=100):
         return self.fetch_all("SELECT * FROM alerts ORDER BY created_at DESC LIMIT %s", (limit,))
 
+    def get_filtered_alerts(self, alert_type=None, severity=None, ip=None, limit=100):
+        """Get alerts with optional filtering by type, severity, and IP."""
+        query = "SELECT * FROM alerts WHERE 1=1"
+        params = []
+        if alert_type:
+            query += " AND alert_type = %s"
+            params.append(alert_type)
+        if severity:
+            query += " AND severity = %s"
+            params.append(severity)
+        if ip:
+            query += " AND (src_ip LIKE %s OR dst_ip LIKE %s)"
+            params.extend([f"%{ip}%", f"%{ip}%"])
+        query += " ORDER BY created_at DESC LIMIT %s"
+        params.append(limit)
+        return self.fetch_all(query, tuple(params))
+
     # --- TRAFFIC STATS ---
     def save_traffic_stats(self, active_flows, total_packets, total_bytes,
                            threat_prob, ddos_prob, network_status, protocol_dist,

@@ -504,8 +504,15 @@ def perform_ml_inference(flow):
             detection_reason = f"ML Threat ({threat_score:.2f} | {reason})"
 
         # Re-enable Volumetric Override during Inference for massive isolated-flow SYN floods
-        is_ddos_flag, _ = is_ddos_by_flow_count(flow.get("dst_ip", ""))
-        if is_ddos_flag:
+        is_ddos_flag, agg = is_ddos_by_flow_count(flow.get("dst_ip", ""))
+        
+        apply_override = False
+        if ENGINE_STATE.get("data_source") == "SIMULATION" and is_ddos_flag:
+            apply_override = True
+        elif ENGINE_STATE.get("data_source") == "LIVE" and agg.get("flow_count", 0) >= 150:
+            apply_override = True
+            
+        if apply_override:
             ddos_score = max(ddos_score, 0.99)
             detection_reason = f"ML DDoS ({ddos_score:.2f}) | Volumetric Overload"
             
@@ -555,9 +562,15 @@ def handle_expired_flow(flow):
 
     # Volumetric Aggregation (Only on expiration to avoid double counting)
     update_aggregate(flow)
-    is_ddos_flag, _ = is_ddos_by_flow_count(flow["dst_ip"])
-    if is_ddos_flag:
-        # raise_alert("VOLUMETRIC", flow["dst_ip"]) # DISABLED: Strict ML-Driven Logic
+    is_ddos_flag, agg = is_ddos_by_flow_count(flow["dst_ip"])
+    
+    apply_override = False
+    if ENGINE_STATE.get("data_source") == "SIMULATION" and is_ddos_flag:
+        apply_override = True
+    elif ENGINE_STATE.get("data_source") == "LIVE" and agg.get("flow_count", 0) >= 150:
+        apply_override = True
+        
+    if apply_override:
         detection_reason = (detection_reason or "") + " | Volumetric High"
 
     # NEW: Store flow detail for Live Packet Inspector

@@ -145,11 +145,19 @@ class Database:
     def get_latest_traffic_stats(self):
         return self.fetch_one("SELECT * FROM traffic_stats ORDER BY timestamp DESC LIMIT 1")
 
-    # --- THE FIX IS HERE (Removed GROUP BY) ---
+    # --- Optimized Traffic Stats (Downsampled for Performance) ---
     def get_traffic_stats(self, minutes=60):
+        """
+        Retrieves traffic stats grouped by 5-second intervals to prevent UI lag.
+        """
         return self.fetch_all("""
-            SELECT timestamp, total_packets, total_bytes, threat_probability
+            SELECT 
+                FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(timestamp) / 5) * 5) as timestamp,
+                MAX(total_packets) as total_packets, 
+                MAX(total_bytes) as total_bytes, 
+                MAX(threat_probability) as threat_probability
             FROM traffic_stats 
             WHERE timestamp >= NOW() - INTERVAL %s MINUTE
+            GROUP BY FLOOR(UNIX_TIMESTAMP(timestamp) / 5)
             ORDER BY timestamp ASC
         """, (minutes,))

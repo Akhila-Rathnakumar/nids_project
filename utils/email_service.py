@@ -1,82 +1,70 @@
 import smtplib
+import os
+import time
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-import threading
-import time
+from datetime import datetime
+from dotenv import load_dotenv
+
+load_dotenv()
 
 class EmailService:
-    def __init__(self, db):
+    def __init__(self, db=None):
         self.db = db
-        self.last_sent = {}
-        self.config = {}
-        self._load_config()
+        self.smtp_server = os.getenv("SMTP_SERVER")
+        self.smtp_port = int(os.getenv("SMTP_PORT", 587))
+        self.sender_email = os.getenv("SENDER_EMAIL")
+        self.sender_password = os.getenv("SENDER_PASSWORD")
+        self.receiver_email = os.getenv("RECEIVER_EMAIL")
+        self.enabled = os.getenv("ENABLE_EMAIL_ALERTS", "True").lower() == "true"
+        self.cooldown = int(os.getenv("EMAIL_COOLDOWN_SEC", 300))
+        
+        self.last_sent_time = 0
 
-    def _load_config(self):
-        """
-        Load email settings from DB
-        """
-        # FIX: Check for 'pool' instead of 'connection'
-        if self.db and getattr(self.db, 'pool', None):
-            self.config = {
-                'enabled': self.db.get_setting('email_enabled', 'true').lower() == 'true',
-                'host': self.db.get_setting('email_smtp_host', 'smtp.gmail.com'),
-                'port': int(self.db.get_setting('email_smtp_port', '587')),
-                'user': self.db.get_setting('email_smtp_user', ''),
-                'password': self.db.get_setting('email_smtp_password', ''),
-                'admin_email': self.db.get_setting('email_admin', 'admin@example.com')
-            }
-        else:
-            # Fallback defaults if DB is not ready
-            self.config = {
-                'enabled': False,
-                'host': 'smtp.gmail.com',
-                'port': 587,
-                'user': '',
-                'password': '',
-                'admin_email': ''
-            }
-
-    def send_alert(self, subject, body):
-        """
-        Send email in a background thread to avoid blocking
-        """
-        # Reload config to get latest settings
-        self._load_config()
-
-        if not self.config.get('enabled'):
+    def send_alert(self, event_type, risk_level, source_ip, message):
+        """Sends an automated email alert with cooldown protection."""
+        if not self.enabled:
             return
 
-        if not self.config.get('user') or not self.config.get('password'):
-            print("⚠️ Email not configured, skipping alert.")
+        now = time.time()
+        if now - self.last_sent_time < self.cooldown:
+            print(f"📧 Email suppressed (Cooldown active). Time left: {int(self.cooldown - (now - self.last_sent_time))}s")
             return
 
-        # Simple spam prevention (don't send same subject within 5 minutes)
-        last_time = self.last_sent.get(subject, 0)
-        if time.time() - last_time < 300:
-            return
+        # Prepare Content
+        subject = f"🚨 NIDS ALERT: {event_type} [{risk_level}]"
+        body = f"""
+        ==================================================
+        AI-NIDS INTRUSION ALERT
+        ==================================================
+        Timestamp:   {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
+        Event Type:  {event_type}
+        Risk Level:  {risk_level}
+        Source IP:   {source_ip or 'N/A'}
+        
+        Details:
+        {message}
+        """
 
-        self.last_sent[subject] = time.time()
-
-        # Run in thread
-        threading.Thread(target=self._send_async, args=(subject, body)).start()
-
-    def _send_async(self, subject, body):
         try:
             msg = MIMEMultipart()
-            msg['From'] = self.config['user']
-            msg['To'] = self.config['admin_email']
-            msg['Subject'] = f"[NIDS ALERT] {subject}"
-
+            msg['From'] = self.sender_email
+            msg['To'] = self.receiver_email
+            msg['Subject'] = subject
             msg.attach(MIMEText(body, 'plain'))
 
-            server = smtplib.SMTP(self.config['host'], self.config['port'])
+            server = smtplib.SMTP(self.smtp_server, self.smtp_port)
             server.starttls()
-            server.login(self.config['user'], self.config['password'])
-            text = msg.as_string()
-            server.sendmail(self.config['user'], self.config['admin_email'], text)
+            server.login(self.sender_email, self.sender_password)
+            server.send_message(msg)
             server.quit()
-            
-            print(f"📧 Email alert sent to {self.config['admin_email']}")
 
+            self.last_sent_time = now
+            print(f"📧 Email alert sent to {self.receiver_email}")
+            return True
         except Exception as e:
-            print(f"❌ Failed to send email: {e}")
+            print(f"❌ Failed to send email alert: {e}")
+            return False
+
+# Global Instance for the Sniffer
+email_alerts = EmailService()

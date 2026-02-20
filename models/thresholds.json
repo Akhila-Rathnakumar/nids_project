@@ -1,0 +1,4 @@
+{
+    "threat_threshold": 0.75,
+    "ddos_threshold": 0.80
+}

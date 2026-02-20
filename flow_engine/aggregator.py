@@ -5,7 +5,7 @@ from collections import defaultdict, deque
 AGG_WINDOW_SEC = 2.0
 
 # how many flows in window → DDoS candidate
-DDOS_FLOW_THRESHOLD = 50
+DDOS_FLOW_THRESHOLD = 5
 
 # dst_ip → timestamps of flows
 agg_flows = defaultdict(lambda: deque())

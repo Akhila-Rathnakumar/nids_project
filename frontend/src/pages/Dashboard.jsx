@@ -147,6 +147,20 @@ export default function Dashboard() {
         });
     };
 
+    // Chart Configuration: Global Animation Disable for Speed
+    const chartOptions = {
+        animation: false,
+        responsive: true,
+        maintainAspectRatio: false,
+        elements: {
+            point: { radius: 0 } // Performance: Don't draw individual points
+        },
+        scales: {
+            y: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.05)' } },
+            x: { grid: { display: false } }
+        }
+    };
+
     const updateProtocolChart = (dist) => {
         if (!dist) return;
         const labels = Object.keys(dist);
@@ -292,7 +306,28 @@ export default function Dashboard() {
                         <Activity className="mr-2 text-blue-400" size={20} /> Traffic Overview
                     </h3>
                     <div className="h-72">
-                        <Line data={trafficData} options={{ responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.1)' } }, x: { grid: { color: 'rgba(255, 255, 255, 0.1)' } }, y1: { type: 'linear', display: 'auto', position: 'right', grid: { drawOnChartArea: false } } } }} />
+                        <Line 
+                            data={trafficData} 
+                            options={{ 
+                                ...chartOptions, 
+                                scales: { 
+                                    y: { 
+                                        beginAtZero: true, 
+                                        position: 'left',
+                                        title: { display: true, text: 'Packets', color: '#2563eb' },
+                                        grid: { color: 'rgba(255, 255, 255, 0.05)' } 
+                                    }, 
+                                    y1: { 
+                                        type: 'linear', 
+                                        display: true, 
+                                        position: 'right',
+                                        title: { display: true, text: 'Bytes', color: '#10b981' },
+                                        grid: { drawOnChartArea: false } 
+                                    },
+                                    x: { grid: { display: false } }
+                                } 
+                            }} 
+                        />
                     </div>
                 </div>
 
@@ -337,7 +372,7 @@ export default function Dashboard() {
                         <Shield className="mr-2 text-amber-500" size={20} /> Threat Probability
                     </h3>
                     <div className="h-72">
-                        <Line data={threatData} options={{ responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, max: 1, grid: { color: 'rgba(255, 255, 255, 0.1)' } }, x: { grid: { color: 'rgba(255, 255, 255, 0.1)' } } } }} />
+                        <Line data={threatData} options={{ ...chartOptions, scales: { ...chartOptions.scales, y: { ...chartOptions.scales.y, max: 1 } } }} />
                     </div>
                 </div>
 

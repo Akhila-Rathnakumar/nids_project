@@ -17,7 +17,6 @@ from capture.gateway_sniffer import start_sniffing, replay_pcap, stop_sniffing a
 from capture.gateway_sniffer import ACTIVE_FLOWS_DETAIL, INCIDENT_TIMELINE
 from models.db import Database
 from utils.email_service import EmailService
-from utils.detection_service import DetectionService
 from utils.traffic_monitor import TrafficMonitor
 
 load_dotenv()
@@ -44,8 +43,7 @@ db = Database(
 )
 
 email_service = EmailService(db)
-detection_service = DetectionService(db, email_service)
-traffic_monitor = TrafficMonitor(db, detection_service) 
+traffic_monitor = TrafficMonitor(db) 
 
 # =========================
 # INTEGRATION LOGIC
@@ -158,12 +156,16 @@ def api_monitor_start():
         # Validate File Path
         if mode == 'simulation':
             if not pcap_file: return jsonify({'success': False, 'error': 'No file specified'}), 400
+            
+            # FIX: Prevent Path Traversal by forcing basename constraint
+            pcap_filename = os.path.basename(pcap_file)
+            safe_pcap_path = os.path.join('pcaps', pcap_filename)
+            
             # Auto-fix path
-            if not os.path.exists(pcap_file):
-                if os.path.exists(os.path.join('pcaps', pcap_file)):
-                    pcap_file = os.path.join('pcaps', pcap_file)
-                else:
-                    return jsonify({'success': False, 'error': f"File not found: {pcap_file}"}), 400
+            if not os.path.exists(pcap_file) and os.path.exists(safe_pcap_path):
+                 pcap_file = safe_pcap_path
+            elif not os.path.exists(pcap_file):
+                return jsonify({'success': False, 'error': f"File not found: {pcap_file}"}), 400
 
         if safe_start_monitor(mode, interface, pcap_file):
             return jsonify({'success': True, 'message': f'Started: {os.path.basename(pcap_file)}'})
@@ -197,6 +199,8 @@ def api_dashboard_stats():
         top_sources = full_stats.get('top_sources', {})
         target_ports = full_stats.get('target_ports', {})
         packet_sizes = full_stats.get('packet_sizes', {'small': 0, 'medium': 0, 'large': 0})
+        
+        from capture.gateway_sniffer import THREAT_THR, DDOS_THR, ENGINE_STATE
             
         return jsonify({
             'success': True,
@@ -205,34 +209,51 @@ def api_dashboard_stats():
                 'active_flows': latest.get('active_flows', 0),
                 'threat_score': float(latest.get('threat_probability', 0.0)),
                 'ddos_risk': float(latest.get('ddos_probability', 0.0)),
+                'data_source': ENGINE_STATE.get('data_source', 'LIVE'), # NEW: Mode UI Support
                 'protocol_distribution': protocols,
                 'top_sources': top_sources,
                 'target_ports': target_ports,
-                'packet_sizes': packet_sizes
+                'packet_sizes': packet_sizes,
+                'thresholds': {
+                    'threat': THREAT_THR,
+                    'ddos': DDOS_THR
+                }
             }
         })
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
 @app.route('/api/dashboard/traffic')
+@login_required
 def api_dashboard_traffic():
     try:
         minutes = int(request.args.get('minutes', 60))
         stats = db.get_traffic_stats(minutes=minutes)
+        data = {'timestamps': [], 'packets': [], 'bytes': [], 'threat_probability': []}
         
-        # Convert DB rows to Simple Arrays for Charts
-        data = {
-            'timestamps': [],
-            'packets': [],
-            'bytes': [],
-            'threat_probability': []
-        }
+        last_pkts = None
+        last_bytes = None
         
         for row in stats:
             ts = row['timestamp']
             data['timestamps'].append(ts.strftime('%H:%M:%S') if hasattr(ts, 'strftime') else str(ts))
-            data['packets'].append(int(row['total_packets'] or 0))
-            data['bytes'].append(int(row['total_bytes'] or 0))
+            
+            # Calculate raw PPS and BPS over the window instead of cumulative
+            cur_pkts = int(row['total_packets'] or 0)
+            cur_bytes = int(row['total_bytes'] or 0)
+            
+            if last_pkts is None:
+                # First point in window, default 0 to avoid massive initialization spikes
+                data['packets'].append(0)
+                data['bytes'].append(0)
+            else:
+                # Append delta. Max 0 guards against sniffer restart resets
+                data['packets'].append(max(0, cur_pkts - last_pkts))
+                data['bytes'].append(max(0, cur_bytes - last_bytes))
+                
+            last_pkts = cur_pkts
+            last_bytes = cur_bytes
+            
             data['threat_probability'].append(float(row['threat_probability'] or 0.0))
             
         return jsonify({'success': True, 'data': data})
@@ -329,6 +350,10 @@ def api_admin_settings():
             data = request.get_json()
             for key, value in data.items():
                 db.set_setting(key, value)
+                # Synchronize Email Service if toggle changed
+                if key == 'ENABLE_EMAIL_ALERTS':
+                    from utils.email_service import email_alerts
+                    email_alerts.enabled = str(value).lower() == 'true'
             return jsonify({'success': True, 'message': 'Settings saved'})
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)}), 500

@@ -70,8 +70,15 @@ export default function AdminSettings() {
                         Email Notifications
                     </h3>
                     <div className="flex items-center space-x-3 mb-4 p-4 bg-white/5 rounded-xl border border-white/5">
-                        <input type="checkbox" id="email_enabled" name="email_enabled" checked={settings.email_enabled === 'true'} onChange={(e) => setSettings({ ...settings, email_enabled: e.target.checked ? 'true' : 'false' })} className="w-5 h-5 rounded bg-black/20 border-white/20 text-blue-600 focus:ring-blue-500" />
-                        <label htmlFor="email_enabled" className="font-medium">Enable Email Alerts</label>
+                        <input 
+                            type="checkbox" 
+                            id="ENABLE_EMAIL_ALERTS" 
+                            name="ENABLE_EMAIL_ALERTS" 
+                            checked={settings.ENABLE_EMAIL_ALERTS === 'true'} 
+                            onChange={(e) => setSettings({ ...settings, ENABLE_EMAIL_ALERTS: e.target.checked ? 'true' : 'false' })} 
+                            className="w-5 h-5 rounded bg-black/20 border-white/20 text-blue-600 focus:ring-blue-500" 
+                        />
+                        <label htmlFor="ENABLE_EMAIL_ALERTS" className="font-medium text-white/80">Enable Real-Time Email Alerts</label>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

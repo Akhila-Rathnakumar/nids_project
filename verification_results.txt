@@ -1,0 +1,24 @@
+Evaluating PCAP offline...
+Total packets: 1510 | Extracted unique flows: 1510
+
+--- Flow Sample ---
+Features: {'duration': 0.001, 'packet_count': 1, 'byte_count': 54, 'packet_rate': 1000.0, 'byte_rate': 54000.0, 'proto_tcp': 1, 'proto_udp': 0, 'proto_icmp': 0, 'src_ip_fan_in': 1, 'dst_port_fan_out': 1, 'payload_header_ratio': 1.35}
+DDoS ML Score: 0.0
+
+--- Flow Sample ---
+Features: {'duration': 0.001, 'packet_count': 1, 'byte_count': 54, 'packet_rate': 1000.0, 'byte_rate': 54000.0, 'proto_tcp': 1, 'proto_udp': 0, 'proto_icmp': 0, 'src_ip_fan_in': 1, 'dst_port_fan_out': 1, 'payload_header_ratio': 1.35}
+DDoS ML Score: 0.0
+
+--- Flow Sample ---
+Features: {'duration': 0.001, 'packet_count': 1, 'byte_count': 54, 'packet_rate': 1000.0, 'byte_rate': 54000.0, 'proto_tcp': 1, 'proto_udp': 0, 'proto_icmp': 0, 'src_ip_fan_in': 1, 'dst_port_fan_out': 1, 'payload_header_ratio': 1.35}
+DDoS ML Score: 0.0
+
+--- Flow Sample ---
+Features: {'duration': 0.001, 'packet_count': 1, 'byte_count': 54, 'packet_rate': 1000.0, 'byte_rate': 54000.0, 'proto_tcp': 1, 'proto_udp': 0, 'proto_icmp': 0, 'src_ip_fan_in': 1, 'dst_port_fan_out': 1, 'payload_header_ratio': 1.35}
+DDoS ML Score: 0.0
+
+--- Flow Sample ---
+Features: {'duration': 0.001, 'packet_count': 1, 'byte_count': 54, 'packet_rate': 1000.0, 'byte_rate': 54000.0, 'proto_tcp': 1, 'proto_udp': 0, 'proto_icmp': 0, 'src_ip_fan_in': 1, 'dst_port_fan_out': 1, 'payload_header_ratio': 1.35}
+DDoS ML Score: 0.0
+
+Volumetric Flow Limit Triggered: False

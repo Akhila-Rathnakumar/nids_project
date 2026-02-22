@@ -19,8 +19,26 @@ class Database:
                 pool_name="nids_pool", pool_size=5, pool_reset_session=True, **self.dbconfig
             )
             print(f"✅ Database Pool Created: {self.dbconfig['database']}")
+            self._run_migrations()
         except Error as e:
             print(f"❌ Error creating DB pool: {e}")
+
+    def _run_migrations(self):
+        """Run any schema migrations needed for new features."""
+        migrations = [
+            "ALTER TABLE admins ADD COLUMN IF NOT EXISTS display_name VARCHAR(100) NULL",
+            "ALTER TABLE admins ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(255) NULL",
+        ]
+        for sql in migrations:
+            try:
+                conn = self.pool.get_connection()
+                cursor = conn.cursor()
+                cursor.execute(sql)
+                conn.commit()
+                cursor.close()
+                conn.close()
+            except Exception:
+                pass  # Column already exists or other ignorable error
 
     def _get_connection(self):
         try:
@@ -56,23 +74,72 @@ class Database:
 
     def execute_query(self, query, params=None):
         conn = self._get_connection()
-        if not conn: return
+        if not conn: return None
         try:
             cursor = conn.cursor()
             cursor.execute(query, params or ())
             conn.commit()
+            last_id = cursor.lastrowid
             cursor.close()
+            return last_id
         except Error as e: print(f"DB Write Error: {e}")
         finally: conn.close()
 
-    # --- ADMIN ---
+    # --- ADMIN AUTH ---
     def verify_admin_password(self, username, password):
-        row = self.fetch_one("SELECT password_hash FROM admins WHERE username=%s", (username,))
+        row = self.fetch_one("SELECT password_hash FROM admins WHERE username=%s AND is_active=1", (username,))
         return row and row["password_hash"] == password
 
     def update_admin_login(self, username):
         self.execute_query("UPDATE admins SET last_login=NOW() WHERE username=%s", (username,))
 
+    def get_admin_by_username(self, username):
+        return self.fetch_one(
+            "SELECT id, username, email, display_name, last_login FROM admins WHERE username=%s AND is_active=1",
+            (username,)
+        )
+
+    def get_admin_by_id(self, user_id):
+        return self.fetch_one(
+            "SELECT id, username, email, display_name, last_login FROM admins WHERE id=%s AND is_active=1",
+            (user_id,)
+        )
+
+    def get_admin_by_email(self, email):
+        return self.fetch_one(
+            "SELECT id, username, email, display_name, last_login FROM admins WHERE email=%s AND is_active=1",
+            (email,)
+        )
+
+    def update_admin_profile(self, user_id, email=None, display_name=None):
+        """Update a user's profile email and/or display name."""
+        if email and display_name:
+            self.execute_query(
+                "UPDATE admins SET email=%s, display_name=%s WHERE id=%s",
+                (email, display_name, user_id)
+            )
+        elif email:
+            self.execute_query("UPDATE admins SET email=%s WHERE id=%s", (email, user_id))
+        elif display_name:
+            self.execute_query("UPDATE admins SET display_name=%s WHERE id=%s", (display_name, user_id))
+
+    def update_admin_password(self, user_id, current_password, new_password):
+        """Verify current password and update to new password. Returns True on success."""
+        row = self.fetch_one("SELECT password_hash FROM admins WHERE id=%s", (user_id,))
+        if not row or row["password_hash"] != current_password:
+            return False
+        self.execute_query("UPDATE admins SET password_hash=%s WHERE id=%s", (new_password, user_id))
+        return True
+
+    def email_exists(self, email, exclude_user_id=None):
+        """Check if email is already taken by another user."""
+        if exclude_user_id:
+            row = self.fetch_one("SELECT id FROM admins WHERE email=%s AND id != %s", (email, exclude_user_id))
+        else:
+            row = self.fetch_one("SELECT id FROM admins WHERE email=%s", (email,))
+        return row is not None
+
+    # --- SETTINGS ---
     def get_setting(self, key, default=None):
         row = self.fetch_one("SELECT setting_value FROM system_settings WHERE setting_key=%s", (key,))
         return row["setting_value"] if row else default

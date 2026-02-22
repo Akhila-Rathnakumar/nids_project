@@ -5,7 +5,7 @@ Network Intrusion Detection System (NIDS) - Final Integrated Version
 from flask import Flask, request, jsonify, session, redirect, url_for
 from functools import wraps
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 import time
 import threading
@@ -28,7 +28,8 @@ load_dotenv()
 app = Flask(__name__)
 val = os.environ.get('SECRET_KEY', 'nids-secret-key-2026')
 app.secret_key = val
-CORS(app) # Enable CORS for all routes
+app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=30)  # for remember me
+CORS(app, supports_credentials=True)  # Enable CORS with credentials
 
 monitor_thread = None
 
@@ -47,7 +48,6 @@ email_service = EmailService(db)
 traffic_monitor = TrafficMonitor(db)
 
 # Auto-start rolling history recorder — runs for the lifetime of the server
-# This records ENGINE_STATE every second into an in-memory ring buffer used by the traffic chart.
 start_recorder(ENGINE_STATE)
 
 # =========================
@@ -69,13 +69,11 @@ def run_sniffer_thread(mode, interface, pcap_file):
 
 def safe_start_monitor(mode, interface, pcap_file):
     global monitor_thread
-    # Auto-stop any running monitor before starting a new one
     if monitor_thread and monitor_thread.is_alive():
         print("⚠️ Monitor already running. Force-stopping before restart...")
         safe_stop_monitor()
 
     traffic_monitor.monitoring = True
-    # Start stats collector in background
     stats_thread = threading.Thread(target=traffic_monitor._collect_stats, daemon=True)
     stats_thread.start()
     
@@ -84,7 +82,6 @@ def safe_start_monitor(mode, interface, pcap_file):
         if mode == 'simulation': db.set_setting('pcap_file', pcap_file)
         if mode == 'live': db.set_setting('interface', interface)
 
-    # Start Sniffer in background
     monitor_thread = threading.Thread(
         target=run_sniffer_thread, 
         args=(mode, interface, pcap_file),
@@ -98,23 +95,50 @@ def safe_stop_monitor():
     if hasattr(signal_stop_sniffing, 'set'):
         signal_stop_sniffing.set()
     traffic_monitor.monitoring = False
-    # Wait for the thread to actually terminate
     if monitor_thread and monitor_thread.is_alive():
         monitor_thread.join(timeout=5)
     monitor_thread = None
     return True
 
 # =========================
-# ROUTES
+# HELPERS
+# =========================
+
+def get_current_user():
+    """Return the currently logged-in user dict or None."""
+    user_id = session.get('user_id')
+    if not user_id:
+        return None
+    return db.get_admin_by_id(user_id)
+
+def _serialize_user(user):
+    """Serialize a user row to a JSON-safe dict."""
+    if not user:
+        return None
+    last_login = user.get('last_login')
+    return {
+        'id': user.get('id'),
+        'username': user.get('username'),
+        'email': user.get('email'),
+        'display_name': user.get('display_name') or user.get('username'),
+        'last_login': last_login.strftime('%Y-%m-%d %H:%M:%S') if isinstance(last_login, datetime) else str(last_login) if last_login else None,
+    }
+
+# =========================
+# DECORATORS
 # =========================
 
 def login_required(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
-        if 'admin_logged_in' not in session:
-            return redirect(url_for('admin_login'))
+        if 'user_id' not in session:
+            return jsonify({'success': False, 'error': 'Authentication required'}), 401
         return f(*args, **kwargs)
     return decorated_function
+
+# =========================
+# ROUTES
+# =========================
 
 @app.route('/')
 def api_root():
@@ -128,22 +152,130 @@ def api_root():
         }
     })
 
+# ---- AUTH ----
+
 @app.route('/api/admin/login', methods=['POST'])
 def admin_login():
-    data = request.get_json()
-    username = data.get('username')
-    password = data.get('password')
-    if db.verify_admin_password(username, password):
-        session['admin_logged_in'] = True
-        try: db.update_admin_login(username)
-        except: pass
-        return jsonify({'success': True, 'message': 'Logged in'})
-    return jsonify({'success': False, 'error': 'Invalid credentials'}), 401
+    data = request.get_json() or {}
+    username = data.get('username', '').strip()
+    password = data.get('password', '')
+    remember_me = data.get('remember_me', False)
 
-@app.route('/api/admin/logout')
+    if not username or not password:
+        return jsonify({'success': False, 'error': 'Username and password are required'}), 400
+
+    if db.verify_admin_password(username, password):
+        user = db.get_admin_by_username(username)
+        if not user:
+            return jsonify({'success': False, 'error': 'User not found'}), 401
+
+        # Create session
+        if remember_me:
+            session.permanent = True  # Uses PERMANENT_SESSION_LIFETIME (30 days)
+        else:
+            session.permanent = False
+        
+        session['user_id'] = user['id']
+        session['username'] = user['username']
+
+        try:
+            db.update_admin_login(username)
+            # Send login notification email to the user's email
+            if user.get('email') and email_service.enabled:
+                _send_login_notification(user)
+        except Exception as e:
+            print(f"Post-login tasks failed: {e}")
+
+        return jsonify({
+            'success': True, 
+            'message': 'Logged in successfully',
+            'user': _serialize_user(user)
+        })
+
+    return jsonify({'success': False, 'error': 'Invalid username or password'}), 401
+
+@app.route('/api/admin/logout', methods=['POST', 'GET'])
 def admin_logout():
     session.clear()
-    return jsonify({'success': True, 'message': 'Logged out'})
+    return jsonify({'success': True, 'message': 'Logged out successfully'})
+
+@app.route('/api/admin/me')
+def admin_me():
+    """Return the currently logged-in user's info."""
+    user = get_current_user()
+    if not user:
+        return jsonify({'success': False, 'error': 'Not authenticated'}), 401
+    return jsonify({'success': True, 'user': _serialize_user(user)})
+
+# ---- PROFILE ----
+
+@app.route('/api/admin/profile', methods=['GET', 'POST'])
+@login_required
+def admin_profile():
+    """GET: fetch profile. POST: update email/display_name."""
+    if request.method == 'GET':
+        user = get_current_user()
+        return jsonify({'success': True, 'user': _serialize_user(user)})
+    
+    # POST — update profile
+    data = request.get_json() or {}
+    new_email = data.get('email', '').strip()
+    new_display_name = data.get('display_name', '').strip()
+    user_id = session.get('user_id')
+
+    if new_email:
+        # Check email is not already used by another account
+        if db.email_exists(new_email, exclude_user_id=user_id):
+            return jsonify({'success': False, 'error': 'This email is already in use by another account'}), 409
+
+    try:
+        db.update_admin_profile(user_id, email=new_email or None, display_name=new_display_name or None)
+        user = db.get_admin_by_id(user_id)
+        return jsonify({'success': True, 'message': 'Profile updated successfully', 'user': _serialize_user(user)})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/admin/change-password', methods=['POST'])
+@login_required
+def admin_change_password():
+    """Change the logged-in user's password."""
+    data = request.get_json() or {}
+    current_password = data.get('current_password', '')
+    new_password = data.get('new_password', '')
+    confirm_password = data.get('confirm_password', '')
+    user_id = session.get('user_id')
+
+    if not current_password or not new_password:
+        return jsonify({'success': False, 'error': 'All password fields are required'}), 400
+
+    if new_password != confirm_password:
+        return jsonify({'success': False, 'error': 'New passwords do not match'}), 400
+
+    if len(new_password) < 6:
+        return jsonify({'success': False, 'error': 'Password must be at least 6 characters'}), 400
+
+    success = db.update_admin_password(user_id, current_password, new_password)
+    if success:
+        return jsonify({'success': True, 'message': 'Password changed successfully'})
+    return jsonify({'success': False, 'error': 'Current password is incorrect'}), 401
+
+# ---- EMAIL NOTIFICATION HELPER ----
+
+def _send_login_notification(user):
+    """Send a login notification email to the user (non-blocking, best effort)."""
+    def _send():
+        try:
+            now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+            email_service.send_alert(
+                event_type='Login Detected',
+                risk_level='INFO',
+                source_ip='Dashboard',
+                message=f"A login was recorded for account '{user['username']}' at {now}.\n\nIf this was not you, please change your password immediately.",
+                recipient_email=user.get('email')
+            )
+        except Exception:
+            pass
+    threading.Thread(target=_send, daemon=True).start()
 
 # =========================
 # API ENDPOINTS
@@ -158,15 +290,12 @@ def api_monitor_start():
         interface = data.get('interface', 'Wi-Fi')
         pcap_file = data.get('pcap_file', '')
 
-        # Validate File Path
         if mode == 'simulation':
             if not pcap_file: return jsonify({'success': False, 'error': 'No file specified'}), 400
             
-            # FIX: Prevent Path Traversal by forcing basename constraint
             pcap_filename = os.path.basename(pcap_file)
             safe_pcap_path = os.path.join('pcaps', pcap_filename)
             
-            # Auto-fix path
             if not os.path.exists(pcap_file) and os.path.exists(safe_pcap_path):
                  pcap_file = safe_pcap_path
             elif not os.path.exists(pcap_file):
@@ -190,13 +319,11 @@ def api_dashboard_stats():
     try:
         from capture.gateway_sniffer import THREAT_THR, DDOS_THR
 
-        # Live in-memory state — updated by the sniffer in real time
         proto_dist = ENGINE_STATE.get('protocol_distribution', {})
         top_sources = ENGINE_STATE.get('top_sources', {})
         target_ports = ENGINE_STATE.get('target_ports', {})
         packet_sizes = ENGINE_STATE.get('packet_sizes', {'small': 0, 'medium': 0, 'large': 0})
 
-        # If ENGINE_STATE has no data yet, fall back to latest DB row for status at least
         network_status = ENGINE_STATE.get('current_state', 'NORMAL')
         active_flows = ENGINE_STATE.get('active_flows', 0)
         threat_score = float(ENGINE_STATE.get('threat_score', 0.0))
@@ -229,10 +356,9 @@ def api_dashboard_stats():
 
 @app.route('/api/dashboard/traffic')
 def api_dashboard_traffic():
-    """Rolling time-series from in-memory ring buffer. Always live and accurate."""
+    """Rolling time-series from in-memory ring buffer."""
     try:
         seconds = int(request.args.get('minutes', 30)) * 60
-        # Cap to the amount we actually store (120 seconds)
         window = min(seconds, 120)
         data = get_history(window_seconds=window)
         return jsonify({'success': True, 'data': data})
@@ -277,18 +403,17 @@ def api_dashboard_flows():
     """Returns recent flow details for the Live Packet Inspector."""
     try:
         flows_list = list(ACTIVE_FLOWS_DETAIL)
-        flows_list.reverse()  # newest first
+        flows_list.reverse()
         return jsonify({'success': True, 'data': flows_list})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
 @app.route('/api/dashboard/mitigation')
 def api_dashboard_mitigation():
-    """NEW: Returns IP reputation scores and simulated mitigation status."""
+    """Returns IP reputation scores and simulated mitigation status."""
     try:
         from capture.gateway_sniffer import ip_reputation, mitigation_status
         
-        # Convert defaultdict to regular dict for JSON
         reputation_data = {}
         for ip, data in ip_reputation.items():
             reputation_data[ip] = {
@@ -297,7 +422,6 @@ def api_dashboard_mitigation():
                 "alerts": data["alerts"]
             }
         
-        # Only show IPs with mitigation applied
         mitigation_data = {}
         for ip, data in mitigation_status.items():
             mitigation_data[ip] = {
@@ -329,7 +453,6 @@ def api_admin_settings():
             data = request.get_json()
             for key, value in data.items():
                 db.set_setting(key, value)
-                # Synchronize Email Service if toggle changed
                 if key == 'ENABLE_EMAIL_ALERTS':
                     from utils.email_service import email_alerts
                     email_alerts.enabled = str(value).lower() == 'true'
@@ -366,13 +489,11 @@ def api_admin_alerts_list():
 @login_required
 def api_monitor_status():
     try:
-        # Determine current state
         mode = db.get_setting('detection_mode', 'simulation')
         pcap_file = db.get_setting('pcap_file', '')
         interface = db.get_setting('interface', 'Wi-Fi')
 
         monitoring = traffic_monitor.monitoring
-        # Get active thread status for safety
         if monitor_thread and not monitor_thread.is_alive():
              monitoring = False
              
@@ -393,6 +514,5 @@ def api_monitor_status():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 if __name__ == '__main__':
-    # Browser auto-open removed for API mode
     port = int(os.environ.get('PORT', 5000))
     app.run(host='0.0.0.0', port=port, debug=True)

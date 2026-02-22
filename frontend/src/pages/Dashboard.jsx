@@ -58,6 +58,8 @@ export default function Dashboard() {
     // NEW: Live Packet Inspector
     const [flowsData, setFlowsData] = useState([]);
     const [selectedFlow, setSelectedFlow] = useState(null);
+    const [hasTraffic, setHasTraffic] = useState(false);  // true when monitoring produces real data
+    const [isMonitoring, setIsMonitoring] = useState(false);
 
     useEffect(() => {
         fetchData();
@@ -109,27 +111,39 @@ export default function Dashboard() {
     };
 
     const updateTrafficCharts = (data) => {
-        if (!data.timestamps) return;
+        if (!data.timestamps || data.timestamps.length === 0) return;
+
+        // Detect whether any real traffic has been captured
+        const totalPkts = (data.packets || []).reduce((a, b) => a + b, 0);
+        const hasReal = totalPkts > 0;
+        setHasTraffic(hasReal);
+        // Track monitoring state: if we have active flows in stats, we're monitoring
+        setIsMonitoring(stats.active_flows > 0 || hasReal);
 
         setTrafficData({
             labels: data.timestamps,
             datasets: [
                 {
-                    label: 'Packets',
+                    label: 'Pkts/s',
                     data: data.packets,
                     borderColor: '#2563eb',
                     backgroundColor: 'rgba(37, 99, 235, 0.1)',
                     tension: 0.4,
-                    fill: true
+                    fill: true,
+                    yAxisID: 'y',
+                    pointRadius: hasReal ? 0 : 0,
+                    borderWidth: 2,
                 },
                 {
-                    axis: 'y1',
-                    label: 'Bytes',
+                    label: 'Bytes/s',
                     data: data.bytes,
                     borderColor: '#10b981',
                     backgroundColor: 'rgba(16, 185, 129, 0.1)',
                     tension: 0.4,
-                    fill: true
+                    fill: true,
+                    yAxisID: 'y1',
+                    pointRadius: 0,
+                    borderWidth: 2,
                 }
             ]
         });
@@ -142,7 +156,9 @@ export default function Dashboard() {
                 borderColor: '#f59e0b',
                 backgroundColor: 'rgba(245, 158, 11, 0.2)',
                 tension: 0.4,
-                fill: true
+                fill: true,
+                pointRadius: 0,
+                borderWidth: 2,
             }]
         });
     };
@@ -304,29 +320,37 @@ export default function Dashboard() {
                 <div className="lg:col-span-2 glass-panel p-6">
                     <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
                         <Activity className="mr-2 text-blue-400" size={20} /> Traffic Overview
+                        {hasTraffic && <span className="ml-3 w-2 h-2 rounded-full bg-green-400 animate-pulse inline-block" title="Live data" />}
                     </h3>
-                    <div className="h-72">
-                        <Line 
-                            data={trafficData} 
-                            options={{ 
-                                ...chartOptions, 
-                                scales: { 
-                                    y: { 
-                                        beginAtZero: true, 
+                    <div className="h-72 relative">
+                        {!hasTraffic && (
+                            <div className="absolute inset-0 flex flex-col items-center justify-center z-10 bg-black/30 rounded-xl">
+                                <Radio size={32} className="text-gray-500 mb-3" />
+                                <p className="text-gray-400 font-semibold">No active traffic</p>
+                                <p className="text-gray-600 text-sm mt-1">Start monitoring from the <a href="/app/admin" className="text-blue-400 underline">Admin panel</a></p>
+                            </div>
+                        )}
+                        <Line
+                            data={trafficData}
+                            options={{
+                                ...chartOptions,
+                                scales: {
+                                    y: {
+                                        beginAtZero: true,
                                         position: 'left',
-                                        title: { display: true, text: 'Packets', color: '#2563eb' },
-                                        grid: { color: 'rgba(255, 255, 255, 0.05)' } 
-                                    }, 
-                                    y1: { 
-                                        type: 'linear', 
-                                        display: true, 
+                                        title: { display: true, text: 'Pkts/s', color: '#2563eb' },
+                                        grid: { color: 'rgba(255, 255, 255, 0.05)' }
+                                    },
+                                    y1: {
+                                        type: 'linear',
+                                        display: true,
                                         position: 'right',
-                                        title: { display: true, text: 'Bytes', color: '#10b981' },
-                                        grid: { drawOnChartArea: false } 
+                                        title: { display: true, text: 'Bytes/s', color: '#10b981' },
+                                        grid: { drawOnChartArea: false }
                                     },
                                     x: { grid: { display: false } }
-                                } 
-                            }} 
+                                }
+                            }}
                         />
                     </div>
                 </div>
@@ -370,8 +394,16 @@ export default function Dashboard() {
                 <div className="glass-panel p-6">
                     <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
                         <Shield className="mr-2 text-amber-500" size={20} /> Threat Probability
+                        {hasTraffic && <span className="ml-3 w-2 h-2 rounded-full bg-amber-400 animate-pulse inline-block" title="Live data" />}
                     </h3>
-                    <div className="h-72">
+                    <div className="h-72 relative">
+                        {!hasTraffic && (
+                            <div className="absolute inset-0 flex flex-col items-center justify-center z-10 bg-black/30 rounded-xl">
+                                <Shield size={32} className="text-gray-500 mb-3" />
+                                <p className="text-gray-400 font-semibold">Awaiting traffic data</p>
+                                <p className="text-gray-600 text-sm mt-1">Run a simulation to see threat scores</p>
+                            </div>
+                        )}
                         <Line data={threatData} options={{ ...chartOptions, scales: { ...chartOptions.scales, y: { ...chartOptions.scales.y, max: 1 } } }} />
                     </div>
                 </div>

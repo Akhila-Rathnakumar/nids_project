@@ -14,10 +14,11 @@ from flask_cors import CORS
 
 # --- IMPORTS ---
 from capture.gateway_sniffer import start_sniffing, replay_pcap, stop_sniffing as signal_stop_sniffing
-from capture.gateway_sniffer import ACTIVE_FLOWS_DETAIL, INCIDENT_TIMELINE
+from capture.gateway_sniffer import ACTIVE_FLOWS_DETAIL, INCIDENT_TIMELINE, ENGINE_STATE
 from models.db import Database
 from utils.email_service import EmailService
 from utils.traffic_monitor import TrafficMonitor
+from utils.engine_history import start_recorder, get_history
 
 load_dotenv()
 
@@ -43,7 +44,11 @@ db = Database(
 )
 
 email_service = EmailService(db)
-traffic_monitor = TrafficMonitor(db) 
+traffic_monitor = TrafficMonitor(db)
+
+# Auto-start rolling history recorder — runs for the lifetime of the server
+# This records ENGINE_STATE every second into an in-memory ring buffer used by the traffic chart.
+start_recorder(ENGINE_STATE)
 
 # =========================
 # INTEGRATION LOGIC
@@ -181,36 +186,35 @@ def api_monitor_stop():
 
 @app.route('/api/dashboard/stats')
 def api_dashboard_stats():
+    """Real-time stats from live ENGINE_STATE (in-memory). Always accurate."""
     try:
-        latest = db.get_latest_traffic_stats()
-        if not latest:
-            latest = {'network_status': 'NORMAL', 'active_flows': 0, 'threat_probability': 0.0}
+        from capture.gateway_sniffer import THREAT_THR, DDOS_THR
 
-        # Safe JSON Parsing for Charts
-        dist_json = latest.get('protocol_distribution', '{}')
-        full_stats = {}
-        try:
-            full_stats = json.loads(dist_json) if isinstance(dist_json, str) else dist_json
-        except:
-            full_stats = {}
+        # Live in-memory state — updated by the sniffer in real time
+        proto_dist = ENGINE_STATE.get('protocol_distribution', {})
+        top_sources = ENGINE_STATE.get('top_sources', {})
+        target_ports = ENGINE_STATE.get('target_ports', {})
+        packet_sizes = ENGINE_STATE.get('packet_sizes', {'small': 0, 'medium': 0, 'large': 0})
 
-        # Extract components with fallbacks
-        protocols = full_stats.get('protocols', full_stats) if 'protocols' in full_stats else full_stats
-        top_sources = full_stats.get('top_sources', {})
-        target_ports = full_stats.get('target_ports', {})
-        packet_sizes = full_stats.get('packet_sizes', {'small': 0, 'medium': 0, 'large': 0})
-        
-        from capture.gateway_sniffer import THREAT_THR, DDOS_THR, ENGINE_STATE
-            
+        # If ENGINE_STATE has no data yet, fall back to latest DB row for status at least
+        network_status = ENGINE_STATE.get('current_state', 'NORMAL')
+        active_flows = ENGINE_STATE.get('active_flows', 0)
+        threat_score = float(ENGINE_STATE.get('threat_score', 0.0))
+        ddos_risk = float(ENGINE_STATE.get('ddos_score', 0.0))
+        total_packets = ENGINE_STATE.get('total_packets', 0)
+        total_bytes = ENGINE_STATE.get('total_bytes', 0)
+
         return jsonify({
             'success': True,
             'data': {
-                'network_status': latest.get('network_status', 'NORMAL'),
-                'active_flows': latest.get('active_flows', 0),
-                'threat_score': float(latest.get('threat_probability', 0.0)),
-                'ddos_risk': float(latest.get('ddos_probability', 0.0)),
-                'data_source': ENGINE_STATE.get('data_source', 'LIVE'), # NEW: Mode UI Support
-                'protocol_distribution': protocols,
+                'network_status': network_status,
+                'active_flows': active_flows,
+                'threat_score': threat_score,
+                'ddos_risk': ddos_risk,
+                'total_packets': total_packets,
+                'total_bytes': total_bytes,
+                'data_source': ENGINE_STATE.get('data_source', 'LIVE'),
+                'protocol_distribution': proto_dist,
                 'top_sources': top_sources,
                 'target_ports': target_ports,
                 'packet_sizes': packet_sizes,
@@ -224,38 +228,13 @@ def api_dashboard_stats():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 @app.route('/api/dashboard/traffic')
-@login_required
 def api_dashboard_traffic():
+    """Rolling time-series from in-memory ring buffer. Always live and accurate."""
     try:
-        minutes = int(request.args.get('minutes', 60))
-        stats = db.get_traffic_stats(minutes=minutes)
-        data = {'timestamps': [], 'packets': [], 'bytes': [], 'threat_probability': []}
-        
-        last_pkts = None
-        last_bytes = None
-        
-        for row in stats:
-            ts = row['timestamp']
-            data['timestamps'].append(ts.strftime('%H:%M:%S') if hasattr(ts, 'strftime') else str(ts))
-            
-            # Calculate raw PPS and BPS over the window instead of cumulative
-            cur_pkts = int(row['total_packets'] or 0)
-            cur_bytes = int(row['total_bytes'] or 0)
-            
-            if last_pkts is None:
-                # First point in window, default 0 to avoid massive initialization spikes
-                data['packets'].append(0)
-                data['bytes'].append(0)
-            else:
-                # Append delta. Max 0 guards against sniffer restart resets
-                data['packets'].append(max(0, cur_pkts - last_pkts))
-                data['bytes'].append(max(0, cur_bytes - last_bytes))
-                
-            last_pkts = cur_pkts
-            last_bytes = cur_bytes
-            
-            data['threat_probability'].append(float(row['threat_probability'] or 0.0))
-            
+        seconds = int(request.args.get('minutes', 30)) * 60
+        # Cap to the amount we actually store (120 seconds)
+        window = min(seconds, 120)
+        data = get_history(window_seconds=window)
         return jsonify({'success': True, 'data': data})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500

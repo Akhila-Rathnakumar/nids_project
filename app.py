@@ -29,7 +29,13 @@ app = Flask(__name__)
 val = os.environ.get('SECRET_KEY', 'nids-secret-key-2026')
 app.secret_key = val
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=30)  # for remember me
-CORS(app, supports_credentials=True)  # Enable CORS with credentials
+# CORS: must use explicit origins (not '*') when supports_credentials=True
+CORS(app, supports_credentials=True, origins=[
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+])
 
 monitor_thread = None
 
@@ -46,6 +52,19 @@ db = Database(
 
 email_service = EmailService(db)
 traffic_monitor = TrafficMonitor(db)
+
+# Inject db into the global email_alerts singleton used by the sniffer.
+# This enables sniffer-triggered alerts to look up admin emails from the DB
+# rather than using a hardcoded RECEIVER_EMAIL.
+from utils.email_service import email_alerts as _global_email_alerts
+_global_email_alerts.db = db
+
+# Run DB migrations synchronously so columns exist before any requests arrive
+try:
+    db.run_migrations()
+    print("✅ DB migrations applied (display_name, avatar_url)")
+except Exception as e:
+    print(f"⚠️ DB migrations skipped: {e}")
 
 # Auto-start rolling history recorder — runs for the lifetime of the server
 start_recorder(ENGINE_STATE)

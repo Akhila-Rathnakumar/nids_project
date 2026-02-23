@@ -19,26 +19,28 @@ class Database:
                 pool_name="nids_pool", pool_size=5, pool_reset_session=True, **self.dbconfig
             )
             print(f"✅ Database Pool Created: {self.dbconfig['database']}")
-            self._run_migrations()
         except Error as e:
             print(f"❌ Error creating DB pool: {e}")
 
-    def _run_migrations(self):
-        """Run any schema migrations needed for new features."""
-        migrations = [
-            "ALTER TABLE admins ADD COLUMN IF NOT EXISTS display_name VARCHAR(100) NULL",
-            "ALTER TABLE admins ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(255) NULL",
+    def run_migrations(self):
+        """Run schema migrations. Checks column existence before adding."""
+        columns_to_add = [
+            ("admins", "display_name", "VARCHAR(100) NULL"),
+            ("admins", "avatar_url", "VARCHAR(255) NULL"),
         ]
-        for sql in migrations:
+        db_name = self.dbconfig.get("database", "nids_db")
+        for table, column, col_def in columns_to_add:
             try:
-                conn = self.pool.get_connection()
-                cursor = conn.cursor()
-                cursor.execute(sql)
-                conn.commit()
-                cursor.close()
-                conn.close()
-            except Exception:
-                pass  # Column already exists or other ignorable error
+                exists = self.fetch_one(
+                    "SELECT COUNT(*) as cnt FROM INFORMATION_SCHEMA.COLUMNS "
+                    "WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s AND COLUMN_NAME=%s",
+                    (db_name, table, column)
+                )
+                if exists and exists.get("cnt", 0) == 0:
+                    self.execute_query(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {col_def}")
+            except Exception as e:
+                print(f"⚠️ Migration for {table}.{column} skipped: {e}")
+
 
     def _get_connection(self):
         try:
@@ -94,16 +96,18 @@ class Database:
         self.execute_query("UPDATE admins SET last_login=NOW() WHERE username=%s", (username,))
 
     def get_admin_by_username(self, username):
+        # Use COALESCE so it works even before display_name migration runs
         return self.fetch_one(
-            "SELECT id, username, email, display_name, last_login FROM admins WHERE username=%s AND is_active=1",
+            "SELECT id, username, email, COALESCE(display_name, username) as display_name, last_login FROM admins WHERE username=%s AND is_active=1",
             (username,)
         )
 
     def get_admin_by_id(self, user_id):
         return self.fetch_one(
-            "SELECT id, username, email, display_name, last_login FROM admins WHERE id=%s AND is_active=1",
+            "SELECT id, username, email, COALESCE(display_name, username) as display_name, last_login FROM admins WHERE id=%s AND is_active=1",
             (user_id,)
         )
+
 
     def get_admin_by_email(self, email):
         return self.fetch_one(

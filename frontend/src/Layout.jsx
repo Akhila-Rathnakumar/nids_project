@@ -1,9 +1,46 @@
-import { Link, Outlet } from 'react-router-dom';
-import { LayoutDashboard, Settings, ShieldAlert, LogOut, Menu } from 'lucide-react';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { Link, Outlet, useNavigate } from 'react-router-dom';
+import { LayoutDashboard, Settings, ShieldAlert, LogOut, Menu, User, ChevronDown } from 'lucide-react';
+import axios from 'axios';
 
 export default function Layout() {
     const [sidebarOpen, setSidebarOpen] = useState(true);
+    const [currentUser, setCurrentUser] = useState(null);
+    const navigate = useNavigate();
+
+    // Fetch current user on mount
+    useEffect(() => {
+        const fetchUser = async () => {
+            try {
+                const res = await axios.get('/api/admin/me', { withCredentials: true });
+                if (res.data.success) {
+                    setCurrentUser(res.data.user);
+                } else {
+                    navigate('/login');
+                }
+            } catch {
+                navigate('/login');
+            }
+        };
+        fetchUser();
+    }, [navigate]);
+
+    const handleLogout = async () => {
+        try {
+            await axios.post('/api/admin/logout', {}, { withCredentials: true });
+        } catch {
+            // ignore, still redirect
+        }
+        localStorage.removeItem('nids_remembered_username');
+        navigate('/login');
+    };
+
+    // Generate initials avatar from display_name or username
+    const getInitials = (user) => {
+        if (!user) return '?';
+        const name = user.display_name || user.username || '?';
+        return name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
+    };
 
     return (
         <div className="flex h-screen bg-transparent text-gray-100 font-sans overflow-hidden">
@@ -20,15 +57,38 @@ export default function Layout() {
                     <NavLink to="/app/dashboard" icon={<LayoutDashboard size={20} />} label="Dashboard" isOpen={sidebarOpen} />
                     <NavLink to="/app/admin" icon={<Settings size={20} />} label="Admin Panel" isOpen={sidebarOpen} />
                     <NavLink to="/app/alerts" icon={<ShieldAlert size={20} />} label="Alerts" isOpen={sidebarOpen} />
+                    <NavLink to="/app/profile" icon={<User size={20} />} label="My Profile" isOpen={sidebarOpen} />
                 </nav>
 
-                <div className="p-4 border-t border-white/10">
-                    <Link to="/" className="flex items-center w-full p-2 text-red-400 hover:bg-white/10 rounded-lg transition-colors" onClick={() => {
-                        // Optional: Call logout API here if needed
-                    }}>
-                        <LogOut size={20} />
-                        {sidebarOpen && <span className="ml-3">Logout</span>}
-                    </Link>
+                {/* User info + Logout */}
+                <div className="p-4 border-t border-white/10 space-y-3">
+                    {currentUser && sidebarOpen && (
+                        <Link to="/app/profile" className="flex items-center space-x-3 p-2 rounded-xl hover:bg-white/10 transition-colors group">
+                            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center text-white font-bold text-sm shrink-0">
+                                {getInitials(currentUser)}
+                            </div>
+                            <div className="min-w-0">
+                                <p className="text-sm font-semibold text-white truncate">
+                                    {currentUser.display_name || currentUser.username}
+                                </p>
+                                <p className="text-xs text-gray-400 truncate">{currentUser.email}</p>
+                            </div>
+                        </Link>
+                    )}
+                    {currentUser && !sidebarOpen && (
+                        <Link to="/app/profile" className="flex items-center justify-center">
+                            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center text-white font-bold text-sm">
+                                {getInitials(currentUser)}
+                            </div>
+                        </Link>
+                    )}
+                    <button
+                        onClick={handleLogout}
+                        className="flex items-center w-full p-2 text-red-400 hover:bg-white/10 hover:text-red-300 rounded-lg transition-colors"
+                    >
+                        <LogOut size={20} className="shrink-0" />
+                        {sidebarOpen && <span className="ml-3 font-medium">Logout</span>}
+                    </button>
                 </div>
             </aside>
 
@@ -42,6 +102,14 @@ export default function Layout() {
                             <span className="w-2 h-2 bg-green-500 rounded-full mr-2 animate-pulse"></span>
                             Operational
                         </span>
+                        {currentUser && (
+                            <Link to="/app/profile" className="flex items-center space-x-2 hover:opacity-80 transition-opacity ml-2">
+                                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center text-white font-bold text-xs">
+                                    {getInitials(currentUser)}
+                                </div>
+                                <span className="text-sm text-gray-300 hidden md:block">{currentUser.display_name || currentUser.username}</span>
+                            </Link>
+                        )}
                     </div>
                 </header>
 
@@ -56,7 +124,7 @@ export default function Layout() {
 function NavLink({ to, icon, label, isOpen }) {
     return (
         <Link to={to} className="flex items-center p-3 text-gray-300 hover:bg-white/10 hover:text-white rounded-xl transition-all duration-200 group">
-            <span className="group-hover:text-blue-400 transition-colors">{icon}</span>
+            <span className="group-hover:text-blue-400 transition-colors shrink-0">{icon}</span>
             {isOpen && <span className="ml-3 font-medium">{label}</span>}
         </Link>
     );

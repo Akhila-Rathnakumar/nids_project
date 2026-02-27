@@ -152,8 +152,8 @@ export default function Profile() {
 
                 {profileMsg && (
                     <div className={`flex items-center space-x-2 p-3 rounded-xl text-sm ${profileMsg.type === 'success'
-                            ? 'bg-green-500/10 border border-green-500/30 text-green-300'
-                            : 'bg-red-500/10 border border-red-500/30 text-red-300'
+                        ? 'bg-green-500/10 border border-green-500/30 text-green-300'
+                        : 'bg-red-500/10 border border-red-500/30 text-red-300'
                         }`}>
                         {profileMsg.type === 'success' ? <CheckCircle size={16} /> : <XCircle size={16} />}
                         <span>{profileMsg.text}</span>
@@ -198,7 +198,7 @@ export default function Profile() {
                             placeholder="your@email.com"
                         />
                         <p className="text-xs text-gray-500 mt-1">
-                            📧 NIDS alerts will be sent to this email address
+                            📧 IntrusionX alerts will be sent to this email address
                         </p>
                     </div>
 
@@ -229,8 +229,8 @@ export default function Profile() {
 
                 {passwordMsg && (
                     <div className={`flex items-center space-x-2 p-3 rounded-xl text-sm ${passwordMsg.type === 'success'
-                            ? 'bg-green-500/10 border border-green-500/30 text-green-300'
-                            : 'bg-red-500/10 border border-red-500/30 text-red-300'
+                        ? 'bg-green-500/10 border border-green-500/30 text-green-300'
+                        : 'bg-red-500/10 border border-red-500/30 text-red-300'
                         }`}>
                         {passwordMsg.type === 'success' ? <CheckCircle size={16} /> : <XCircle size={16} />}
                         <span>{passwordMsg.text}</span>
@@ -263,8 +263,8 @@ export default function Profile() {
                             value={confirmPassword}
                             onChange={(e) => setConfirmPassword(e.target.value)}
                             className={`w-full p-3 bg-black/20 border rounded-xl text-white focus:ring-2 focus:border-transparent outline-none transition-all hover:bg-black/30 placeholder-gray-500 ${confirmPassword && newPassword !== confirmPassword
-                                    ? 'border-red-500/50 focus:ring-red-500'
-                                    : 'border-white/10 focus:ring-purple-500'
+                                ? 'border-red-500/50 focus:ring-red-500'
+                                : 'border-white/10 focus:ring-purple-500'
                                 }`}
                             placeholder="Repeat new password"
                             autoComplete="new-password"
@@ -298,7 +298,7 @@ export default function Profile() {
                 <div>
                     <p className="text-sm font-semibold text-blue-300">Email Alert Destination</p>
                     <p className="text-xs text-gray-400 mt-1">
-                        NIDS intrusion alerts will be delivered to <strong className="text-white">{user?.email || 'your profile email'}</strong>.
+                        IntrusionX intrusion alerts will be delivered to <strong className="text-white">{user?.email || 'your profile email'}</strong>.
                         Update your email above to change where alerts are sent.
                         You can also toggle alerts in <a href="/app/settings" className="text-blue-400 underline">System Settings</a>.
                     </p>

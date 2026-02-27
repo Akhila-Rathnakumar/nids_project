@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import axios from 'axios';
-import { Lock, User, Eye, EyeOff, Shield } from 'lucide-react';
+import { Lock, User, Eye, EyeOff, ArrowLeft } from 'lucide-react';
 
 export default function Login() {
     const [username, setUsername] = useState('');
@@ -57,6 +57,17 @@ export default function Login() {
 
     return (
         <div className="flex h-screen items-center justify-center bg-transparent px-4">
+            {/* Back to Home button */}
+            <Link
+                to="/"
+                className="absolute top-6 left-6 flex items-center space-x-2 text-gray-400 hover:text-white transition-colors group"
+            >
+                <span className="p-2 rounded-xl bg-white/5 border border-white/10 group-hover:bg-white/10 transition-colors">
+                    <ArrowLeft size={18} />
+                </span>
+                <span className="text-sm font-medium">Back to Home</span>
+            </Link>
+
             <div className="glass-panel w-full max-w-md p-10 relative overflow-hidden">
                 {/* Top gradient accent */}
                 <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-blue-500 to-purple-500"></div>
@@ -64,12 +75,10 @@ export default function Login() {
                 {/* Header */}
                 <div className="text-center mb-10">
                     <div className="flex items-center justify-center mb-4">
-                        <div className="p-3 bg-blue-500/10 rounded-2xl border border-blue-500/20">
-                            <Shield size={32} className="text-blue-400" />
-                        </div>
+                        <img src="/logo.png" alt="IntrusionX" className="h-20 w-auto object-contain" />
                     </div>
-                    <h1 className="text-4xl font-black text-white text-glow mb-2">NIDS Admin</h1>
-                    <p className="text-blue-200/60 font-medium">Secure System Access</p>
+                    <h1 className="text-4xl font-black text-white text-glow mb-2">IntrusionX</h1>
+                    <p className="text-blue-200/60 font-medium">Secure Admin Access</p>
                 </div>
 
                 {/* Error */}
@@ -138,8 +147,8 @@ export default function Login() {
                                 />
                                 <div
                                     className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${rememberMe
-                                            ? 'bg-blue-500 border-blue-500'
-                                            : 'bg-black/20 border-white/20 group-hover:border-white/40'
+                                        ? 'bg-blue-500 border-blue-500'
+                                        : 'bg-black/20 border-white/20 group-hover:border-white/40'
                                         }`}
                                 >
                                     {rememberMe && (

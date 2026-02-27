@@ -46,9 +46,13 @@ export default function Layout() {
         <div className="flex h-screen bg-transparent text-gray-100 font-sans overflow-hidden">
             {/* Sidebar */}
             <aside className={`${sidebarOpen ? 'w-64' : 'w-20'} glass-panel border-r border-white/10 flex flex-col m-4 rounded-2xl transition-all duration-300`}>
-                <div className="p-4 border-b border-white/10 flex items-center justify-between">
-                    <span className={`font-bold text-xl text-blue-400 text-glow ${!sidebarOpen && 'hidden'}`}>NIDS AI</span>
-                    <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-1 hover:bg-white/10 rounded-lg transition-colors">
+                <div className="p-4 border-b border-white/10 flex items-center justify-between min-h-[72px]">
+                    {sidebarOpen ? (
+                        <img src="/logo.png" alt="IntrusionX" className="h-12 w-auto object-contain" />
+                    ) : (
+                        <img src="/logo.png" alt="IntrusionX" className="h-9 w-9 object-contain rounded-xl" />
+                    )}
+                    <button onClick={() => setSidebarOpen(!sidebarOpen)} className="p-1 hover:bg-white/10 rounded-lg transition-colors ml-2 shrink-0">
                         <Menu size={20} />
                     </button>
                 </div>
@@ -95,7 +99,7 @@ export default function Layout() {
             {/* Main Content */}
             <main className="flex-1 overflow-auto p-4 pl-0">
                 <header className="glass-panel p-4 mb-6 flex items-center justify-between sticky top-0 z-20">
-                    <h2 className="text-xl font-semibold text-white/90">Network Monitor</h2>
+                    <h2 className="text-xl font-semibold text-white/90">IntrusionX</h2>
                     <div className="flex items-center space-x-4">
                         <span className="text-sm text-gray-400">System Status:</span>
                         <span className="flex items-center text-green-400 text-sm font-medium bg-green-500/10 px-3 py-1 rounded-full border border-green-500/20">

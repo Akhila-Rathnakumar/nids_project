@@ -58,12 +58,9 @@ export default function AdminDashboard() {
 
     const fetchStats = async () => {
         try {
-            const res = await axios.get('/api/admin/alerts?limit=1000');
+            const res = await axios.get('/api/admin/alerts/counts');
             if (res.data.success) {
-                const alerts = res.data.data;
-                const total = alerts.length;
-                const high = alerts.filter(a => a.severity === 'HIGH').length;
-                const ddos = alerts.filter(a => a.alert_type === 'DDOS').length;
+                const { total, high, ddos } = res.data.data;
                 setQuickStats({ total, high, ddos });
             }
         } catch (err) {

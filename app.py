@@ -485,6 +485,16 @@ def api_admin_settings():
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)}), 500
 
+@app.route('/api/admin/alerts/counts')
+@login_required
+def api_admin_alerts_counts():
+    """Fast COUNT-based alert stats — never capped by row limit."""
+    try:
+        counts = db.get_alert_counts()
+        return jsonify({'success': True, 'data': counts})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
 @app.route('/api/admin/alerts')
 @login_required
 def api_admin_alerts_list():

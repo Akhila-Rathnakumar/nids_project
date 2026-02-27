@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Play, Square, Activity, AlertOctagon, ShieldAlert } from 'lucide-react';
+import { Play, Square, Activity, AlertOctagon, ShieldAlert, Flame } from 'lucide-react';
 
 export default function AdminDashboard() {
     const [monitorStatus, setMonitorStatus] = useState({
@@ -10,6 +10,7 @@ export default function AdminDashboard() {
     });
     const [quickStats, setQuickStats] = useState({
         total: 0,
+        critical: 0,
         high: 0,
         ddos: 0
     });
@@ -60,8 +61,8 @@ export default function AdminDashboard() {
         try {
             const res = await axios.get('/api/admin/alerts/counts');
             if (res.data.success) {
-                const { total, high, ddos } = res.data.data;
-                setQuickStats({ total, high, ddos });
+                const { total, critical, high, ddos } = res.data.data;
+                setQuickStats({ total, critical: critical ?? 0, high: high ?? 0, ddos });
             }
         } catch (err) {
             console.error(err);
@@ -180,26 +181,33 @@ export default function AdminDashboard() {
             </div>
 
             {/* Quick Stats */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
                 <div className="glass-panel p-6 flex items-center space-x-4 border-l-4 border-blue-500 hover:bg-white/10 transition-colors cursor-default">
-                    <div className="p-4 bg-blue-500/20 rounded-full"><Activity className="text-blue-400" size={28} /></div>
+                    <div className="p-3 bg-blue-500/20 rounded-full"><Activity className="text-blue-400" size={22} /></div>
                     <div>
                         <p className="text-gray-400 text-xs font-bold uppercase tracking-wider">Total Alerts</p>
-                        <p className="text-3xl font-black text-white">{quickStats.total}</p>
+                        <p className="text-3xl font-black text-white">{quickStats.total.toLocaleString()}</p>
+                    </div>
+                </div>
+                <div className="glass-panel p-6 flex items-center space-x-4 border-l-4 border-rose-600 hover:bg-white/10 transition-colors cursor-default">
+                    <div className="p-3 bg-rose-600/20 rounded-full"><Flame className="text-rose-400" size={22} /></div>
+                    <div>
+                        <p className="text-gray-400 text-xs font-bold uppercase tracking-wider">Critical</p>
+                        <p className="text-3xl font-black text-white">{quickStats.critical.toLocaleString()}</p>
                     </div>
                 </div>
                 <div className="glass-panel p-6 flex items-center space-x-4 border-l-4 border-red-500 hover:bg-white/10 transition-colors cursor-default">
-                    <div className="p-4 bg-red-500/20 rounded-full"><AlertOctagon className="text-red-400" size={28} /></div>
+                    <div className="p-3 bg-red-500/20 rounded-full"><AlertOctagon className="text-red-400" size={22} /></div>
                     <div>
                         <p className="text-gray-400 text-xs font-bold uppercase tracking-wider">High Severity</p>
-                        <p className="text-3xl font-black text-white">{quickStats.high}</p>
+                        <p className="text-3xl font-black text-white">{quickStats.high.toLocaleString()}</p>
                     </div>
                 </div>
                 <div className="glass-panel p-6 flex items-center space-x-4 border-l-4 border-purple-500 hover:bg-white/10 transition-colors cursor-default">
-                    <div className="p-4 bg-purple-500/20 rounded-full"><ShieldAlert className="text-purple-400" size={28} /></div>
+                    <div className="p-3 bg-purple-500/20 rounded-full"><ShieldAlert className="text-purple-400" size={22} /></div>
                     <div>
                         <p className="text-gray-400 text-xs font-bold uppercase tracking-wider">DDoS Events</p>
-                        <p className="text-3xl font-black text-white">{quickStats.ddos}</p>
+                        <p className="text-3xl font-black text-white">{quickStats.ddos.toLocaleString()}</p>
                     </div>
                 </div>
             </div>

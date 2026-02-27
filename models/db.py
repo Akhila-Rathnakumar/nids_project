@@ -160,18 +160,20 @@ class Database:
 
     # --- ALERTS ---
     def get_alert_counts(self):
-        """Return total, high-severity, and DDoS alert counts via COUNT() — never capped by LIMIT."""
+        """Return total, critical, high, and DDoS alert counts via COUNT() — never capped by LIMIT."""
         row = self.fetch_one("""
             SELECT
                 COUNT(*) AS total,
-                SUM(severity = 'HIGH' OR severity = 'CRITICAL') AS high,
+                SUM(severity = 'CRITICAL') AS critical,
+                SUM(severity = 'HIGH') AS high,
                 SUM(alert_type = 'DDOS' OR alert_type = 'ML_DDOS') AS ddos
             FROM alerts
         """)
         return {
-            'total': int(row['total']) if row and row['total'] else 0,
-            'high':  int(row['high'])  if row and row['high']  else 0,
-            'ddos':  int(row['ddos'])  if row and row['ddos']  else 0,
+            'total':    int(row['total'])    if row and row['total']    else 0,
+            'critical': int(row['critical']) if row and row['critical'] else 0,
+            'high':     int(row['high'])     if row and row['high']     else 0,
+            'ddos':     int(row['ddos'])     if row and row['ddos']     else 0,
         }
 
     def insert_alert(self, alert_type, severity, message, src_ip=None, dst_ip=None, 

@@ -45,8 +45,8 @@ export default function Layout() {
     return (
         <div className="flex h-screen bg-transparent text-gray-100 font-sans overflow-hidden">
             {/* Sidebar */}
-            <aside className={`${sidebarOpen ? 'w-64' : 'w-20'} glass-panel border-r border-white/10 flex flex-col m-4 rounded-2xl transition-all duration-300`}>
-                <div className="p-4 border-b border-white/10 flex items-center justify-between min-h-[72px]">
+            <aside className={`${sidebarOpen ? 'w-64' : 'w-20'} glass-panel border-r border-white/[0.07] flex flex-col m-4 mr-0 rounded-2xl transition-all duration-300`}>
+                <div className="px-4 py-5 border-b border-white/[0.07] flex items-center justify-between min-h-[76px]">
                     {sidebarOpen ? (
                         <img src="/logo.png" alt="IntrusionX" className="h-12 w-auto object-contain" />
                     ) : (
@@ -57,7 +57,7 @@ export default function Layout() {
                     </button>
                 </div>
 
-                <nav className="flex-1 p-4 space-y-2">
+                <nav className="flex-1 p-3 space-y-1">
                     <NavLink to="/app/dashboard" icon={<LayoutDashboard size={20} />} label="Dashboard" isOpen={sidebarOpen} />
                     <NavLink to="/app/admin" icon={<Settings size={20} />} label="Admin Panel" isOpen={sidebarOpen} />
                     <NavLink to="/app/alerts" icon={<ShieldAlert size={20} />} label="Alerts" isOpen={sidebarOpen} />
@@ -97,8 +97,8 @@ export default function Layout() {
             </aside>
 
             {/* Main Content */}
-            <main className="flex-1 overflow-auto p-4 pl-0">
-                <header className="glass-panel p-4 mb-6 flex items-center justify-between sticky top-0 z-20">
+            <main className="flex-1 overflow-auto p-5">
+                <header className="glass-panel px-6 py-4 mb-8 flex items-center justify-between sticky top-0 z-20">
                     <h2 className="text-xl font-semibold text-white/90">IntrusionX</h2>
                     <div className="flex items-center space-x-4">
                         <span className="text-sm text-gray-400">System Status:</span>

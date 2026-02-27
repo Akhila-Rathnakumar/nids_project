@@ -240,9 +240,9 @@ export default function Dashboard() {
     const hasRecentIncident = timeline.start_time !== null;
 
     return (
-        <div className="space-y-8">
+        <div className="space-y-10">
             {/* Status Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
                 <StatusCard title="Network Status" value={stats.network_status} icon={<Radio size={24} />} color={getStatusColor(stats.network_status)} />
                 <StatusCard title="Active Flows" value={stats.active_flows} icon={<Activity size={24} />} color="text-blue-400" />
                 <StatusCard title="Threat Score" value={stats.threat_score.toFixed(3)} icon={<Shield size={24} />} color="text-amber-400" />
@@ -316,13 +316,13 @@ export default function Dashboard() {
             )}
 
             {/* Main Charts Row */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                <div className="lg:col-span-2 glass-panel p-6">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div className="lg:col-span-2 glass-panel p-7">
                     <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
                         <Activity className="mr-2 text-blue-400" size={20} /> Traffic Overview
                         {hasTraffic && <span className="ml-3 w-2 h-2 rounded-full bg-green-400 animate-pulse inline-block" title="Live data" />}
                     </h3>
-                    <div className="h-72 relative">
+                    <div className="h-80 relative">
                         {!hasTraffic && (
                             <div className="absolute inset-0 flex flex-col items-center justify-center z-10 bg-black/30 rounded-xl">
                                 <Radio size={32} className="text-gray-500 mb-3" />
@@ -355,9 +355,9 @@ export default function Dashboard() {
                     </div>
                 </div>
 
-                <div className="glass-panel p-6">
+                <div className="glass-panel p-7">
                     <h3 className="text-lg font-bold mb-6 text-white/90">Protocols</h3>
-                    <div className="h-72 flex items-center justify-center">
+                    <div className="h-80 flex items-center justify-center">
                         {protocolData.labels.length > 0 ? (
                             <Doughnut data={protocolData} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: 'white' } } } }} />
                         ) : (
@@ -368,21 +368,21 @@ export default function Dashboard() {
             </div>
 
             {/* Advanced Metrics Row */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                <div className="glass-panel p-6">
-                    <h3 className="text-lg font-bold mb-6 text-white/90">Top Sources</h3>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div className="glass-panel p-7">
+                    <h3 className="text-lg font-bold mb-5 text-white/90">Top Sources</h3>
                     <div className="h-56">
                         <Bar data={sourceData} options={{ indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.1)' }, ticks: { color: 'gray' } }, y: { grid: { display: false }, ticks: { color: 'white' } } } }} />
                     </div>
                 </div>
-                <div className="glass-panel p-6">
-                    <h3 className="text-lg font-bold mb-6 text-white/90">Target Ports</h3>
+                <div className="glass-panel p-7">
+                    <h3 className="text-lg font-bold mb-5 text-white/90">Target Ports</h3>
                     <div className="h-56">
                         <Bar data={portData} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, grid: { color: 'rgba(255, 255, 255, 0.1)' }, ticks: { color: 'gray' } }, x: { grid: { display: false }, ticks: { color: 'white' } } } }} />
                     </div>
                 </div>
-                <div className="glass-panel p-6">
-                    <h3 className="text-lg font-bold mb-6 text-white/90">Packet Sizes</h3>
+                <div className="glass-panel p-7">
+                    <h3 className="text-lg font-bold mb-5 text-white/90">Packet Sizes</h3>
                     <div className="h-56 flex items-center justify-center">
                         <Doughnut data={sizeData} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { color: 'white' } } }, cutout: '70%', elements: { arc: { borderWidth: 0 } } }} />
                     </div>
@@ -390,13 +390,13 @@ export default function Dashboard() {
             </div>
 
             {/* Secondary Charts & Logs */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                <div className="glass-panel p-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="glass-panel p-7">
                     <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
                         <Shield className="mr-2 text-amber-500" size={20} /> Threat Probability
                         {hasTraffic && <span className="ml-3 w-2 h-2 rounded-full bg-amber-400 animate-pulse inline-block" title="Live data" />}
                     </h3>
-                    <div className="h-72 relative">
+                    <div className="h-80 relative">
                         {!hasTraffic && (
                             <div className="absolute inset-0 flex flex-col items-center justify-center z-10 bg-black/30 rounded-xl">
                                 <Shield size={32} className="text-gray-500 mb-3" />
@@ -408,9 +408,9 @@ export default function Dashboard() {
                     </div>
                 </div>
 
-                <div className="glass-panel p-6 flex flex-col">
+                <div className="glass-panel p-7 flex flex-col">
                     <h3 className="text-lg font-bold mb-6 text-white/90">Event Log</h3>
-                    <div className="flex-1 overflow-y-auto max-h-72 space-y-3 pr-2 custom-scrollbar">
+                    <div className="flex-1 overflow-y-auto max-h-80 space-y-2.5 pr-2 custom-scrollbar">
                         {events.length === 0 ? (
                             <p className="text-gray-500 text-center py-4">No recent events</p>
                         ) : (
@@ -433,7 +433,7 @@ export default function Dashboard() {
             </div>
 
             {/* === NEW: Live Packet Inspector === */}
-            <div className="glass-panel p-6">
+            <div className="glass-panel p-7">
                 <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
                     <Eye className="mr-2 text-cyan-400" size={20} /> Live Packet Inspector
                     <span className="ml-3 text-xs text-gray-500 font-normal">Click any flow for details</span>
@@ -492,7 +492,7 @@ export default function Dashboard() {
             </div>
 
             {/* Mitigation & IP Reputation Panel */}
-            <div className="glass-panel p-6">
+            <div className="glass-panel p-7">
                 <h3 className="text-lg font-bold mb-6 text-white/90 flex items-center">
                     <Ban className="mr-2 text-red-500" size={20} /> Simulated Mitigation Status
                 </h3>

@@ -3,28 +3,55 @@
 @tailwind utilities;
 
 :root {
-  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: radial-gradient(circle at top left, #1a202c, #000000);
+  background:
+    radial-gradient(ellipse 80% 50% at 20% 10%, rgba(30,58,138,0.18) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 40% at 80% 80%, rgba(88,28,135,0.12) 0%, transparent 60%),
+    #06070f;
   color: #e2e8f0;
   overflow-x: hidden;
 }
 
+/* Smooth scrollbar */
+::-webkit-scrollbar        { width: 6px; height: 6px; }
+::-webkit-scrollbar-track  { background: transparent; }
+::-webkit-scrollbar-thumb  { background: rgba(255,255,255,0.12); border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.22); }
+
+/* Global transitions */
+*, *::before, *::after {
+  box-sizing: border-box;
+  transition-property: background-color, border-color, opacity, box-shadow, transform;
+  transition-duration: 200ms;
+  transition-timing-function: ease;
+}
+
 @layer components {
   .glass-panel {
-    @apply backdrop-blur-md bg-white/5 border border-white/10 rounded-xl shadow-xl transition-all duration-300;
+    @apply backdrop-blur-xl bg-white/[0.04] border border-white/[0.08] rounded-2xl shadow-2xl;
   }
 
   .glass-panel-hover {
-    @apply hover:bg-white/10 hover:shadow-2xl hover:border-white/20 hover:-translate-y-1;
+    @apply hover:bg-white/[0.07] hover:shadow-[0_8px_40px_rgba(0,0,0,0.4)] hover:border-white/[0.14] hover:-translate-y-0.5;
   }
 
   .text-glow {
-    text-shadow: 0 0 10px rgba(255, 255, 255, 0.3);
+    text-shadow: 0 0 20px rgba(255,255,255,0.25);
   }
+
+  .custom-scrollbar::-webkit-scrollbar       { width: 4px; }
+  .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+  .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 9999px; }
 }

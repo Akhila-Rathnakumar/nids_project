@@ -188,7 +188,7 @@ export default function AdminAlerts() {
                             ) : (
                                 alerts.map(alert => (
                                     <tr key={alert.id} className="hover:bg-white/5 transition-colors">
-                                        <td className="p-4 text-sm text-gray-400">{new Date(alert.created_at).toLocaleString()}</td>
+                                        <td className="p-4 text-sm text-gray-400">{alert.created_at ? new Date(alert.created_at).toLocaleString() : '—'}</td>
                                         <td className="p-4">
                                             <span className="px-3 py-1 rounded-full text-xs font-bold bg-blue-500/20 text-blue-300 border border-blue-500/30">{alert.alert_type}</span>
                                         </td>

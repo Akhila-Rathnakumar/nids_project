@@ -50,6 +50,16 @@ class Database:
             return conn
         except Error: return None
 
+    @staticmethod
+    def _serialize_row(row):
+        """Convert datetime objects in a DB row dict to ISO 8601 strings."""
+        if not row:
+            return row
+        out = {}
+        for k, v in row.items():
+            out[k] = v.isoformat() if isinstance(v, datetime) else v
+        return out
+
     def fetch_one(self, query, params=None):
         conn = self._get_connection()
         if not conn: return None
@@ -58,7 +68,7 @@ class Database:
             cursor.execute(query, params or ())
             result = cursor.fetchone()
             cursor.close()
-            return result
+            return self._serialize_row(result)
         except Error: return None
         finally: conn.close()
 
@@ -70,7 +80,7 @@ class Database:
             cursor.execute(query, params or ())
             result = cursor.fetchall()
             cursor.close()
-            return result
+            return [self._serialize_row(r) for r in result]
         except Error: return []
         finally: conn.close()
 

@@ -14,7 +14,7 @@ def test_pcap(pcap_file):
     print('='*55)
     
     if not os.path.exists(pcap_file):
-        print(f"❌ File not found: {pcap_file}")
+        print(f"[ERROR] File not found: {pcap_file}")
         return
 
     # Reset state
@@ -71,7 +71,7 @@ def test_pcap(pcap_file):
         print(f"Flows expired     : {len(expired)}")
 
         if len(expired) == 0:
-            print("❌ NO FLOWS EXTRACTED — pcap may be too small or wrong format")
+            print("[ERROR] NO FLOWS EXTRACTED - pcap may be too small or wrong format")
             return
 
         # Run prediction on each flow
@@ -88,8 +88,8 @@ def test_pcap(pcap_file):
             threat_type = pred.get('threat_type', '')
             results[state] = results.get(state, 0) + 1
 
-            flag = '🔴' if state != 'NORMAL' else '🟢'
-            print(f"  {flag} Flow {i+1}: {flow.get('src_ip')}:{flow.get('src_port')} → "
+            flag = '[ALERT]' if state != 'NORMAL' else '[OK]'
+            print(f"  {flag} Flow {i+1}: {flow.get('src_ip')}:{flow.get('src_port')} -> "
                   f"{flow.get('dst_ip')}:{flow.get('dst_port')} | "
                   f"pkts={flow.get('packet_count')} | "
                   f"state={state} | proba={proba:.4f} | type={threat_type}")
@@ -97,20 +97,20 @@ def test_pcap(pcap_file):
         print(f"\nSUMMARY:")
         print(f"  Total flows tested : {flow_count}")
         for state, count in results.items():
-            emoji = '🔴' if state != 'NORMAL' else '🟢'
-            print(f"  {emoji} {state}: {count}")
+            marker = '[ALERT]' if state != 'NORMAL' else '[OK]'
+            print(f"  {marker} {state}: {count}")
 
         if results.get('DDOS', 0) == 0 and results.get('THREAT', 0) == 0:
-            print("\n❌ No threats detected in this pcap")
+            print("\n[ERROR] No threats detected in this pcap")
             print("   Possible reasons:")
             print("   1. Pcap traffic doesn't match training data patterns")
             print("   2. Flows are too short (need more packets per flow)")
             print("   3. Try synflood.pcap or ddos.pcap")
         else:
-            print("\n✅ Threats detected successfully!")
+            print("\n[OK] Threats detected successfully!")
 
     except Exception as e:
-        print(f"❌ Error: {e}")
+        print(f"[ERROR] {e}")
         import traceback
         traceback.print_exc()
 

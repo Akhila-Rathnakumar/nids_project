@@ -88,37 +88,14 @@ export default function Dashboard() {
             setToastMessage({
                 id: Date.now(),
                 type: 'warning',
-                message: '⚠ Warning: DDoS attack predicted',
+                message: `Warning: ${formattedThreatType || 'Generic Threat'} detected`,
                 autoClose: 8000,
             });
         } else if (currentStatus === 'DDOS' && (previousStatus === 'NORMAL' || previousStatus === 'THREAT')) {
             setToastMessage({
                 id: Date.now(),
                 type: 'critical',
-                message: '🚨 Alert: DDoS attack detected!',
-                autoClose: null,
-            });
-        } else if (currentStatus === 'NORMAL' && (previousStatus === 'THREAT' || previousStatus === 'DDOS')) {
-            setToastMessage({
-                id: Date.now(),
-                type: 'success',
-                message: '✅ Network returned to normal',
-                autoClose: 5000,
-            });
-        }
-
-        if (currentStatus === 'THREAT' && previousStatus === 'NORMAL') {
-            setToastMessage({
-                id: Date.now(),
-                type: 'warning',
-                message: `Warning: ${(formattedThreatType || 'THREAT')} predicted`,
-                autoClose: 8000,
-            });
-        } else if (currentStatus === 'DDOS' && (previousStatus === 'NORMAL' || previousStatus === 'THREAT')) {
-            setToastMessage({
-                id: Date.now(),
-                type: 'critical',
-                message: `Alert: ${(formattedThreatType || 'THREAT')} detected!`,
+                message: `Alert: ${formattedThreatType || 'DDoS Attack'} detected`,
                 autoClose: null,
             });
         } else if (currentStatus === 'NORMAL' && (previousStatus === 'THREAT' || previousStatus === 'DDOS')) {
@@ -796,7 +773,7 @@ function NetworkStateBanner({ networkStatus, threatType, threatScore, ddosRisk }
                         <span className="relative h-8 w-8 rounded-full bg-red-400 animate-pulse"></span>
                     </div>
                     <div className="flex-1">
-                        <p className="text-3xl font-black text-red-200">🚨 DDoS Attack Detected</p>
+                        <p className="text-3xl font-black text-red-200">{bannerLabel} DETECTED</p>
                         <p className="mt-1 text-red-100/90">Active attack in progress — immediate action required</p>
                         <p className="mt-3 text-sm font-semibold text-red-200">Confidence: {(Number(threatScore || 0) * 100).toFixed(1)}%</p>
                         <p className="mt-1 text-sm font-semibold text-red-200">DDoS Risk Score: {Number(ddosRisk || 0).toFixed(2)}</p>
@@ -812,7 +789,7 @@ function NetworkStateBanner({ networkStatus, threatType, threatScore, ddosRisk }
                 <div className="flex items-start gap-5">
                     <div className="mt-1 h-14 w-14 rounded-full bg-amber-400 animate-bounce"></div>
                     <div className="flex-1">
-                        <p className="text-3xl font-black text-amber-200">⚠ DDoS Predicted</p>
+                        <p className="text-3xl font-black text-amber-200">{bannerLabel} DETECTED</p>
                         <p className="mt-1 text-amber-100/90">Early attack signature detected — monitoring closely</p>
                         <p className="mt-3 text-sm font-semibold text-amber-200">Confidence: {(Number(threatScore || 0) * 100).toFixed(1)}%</p>
                     </div>

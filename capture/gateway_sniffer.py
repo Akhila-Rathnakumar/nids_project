@@ -780,6 +780,25 @@ def perform_ml_inference(flow):
             "detection_reason":   detection_reason or "Normal traffic",
             "timestamp":          time.strftime("%H:%M:%S"),
         })
+
+        # Record to suspicious IP tracker
+        if predicted_state in ["THREAT", "DDOS"]:
+            try:
+                from app import ip_tracker, explainer
+                shap_result = explainer.explain(feature_dict)
+                shap_summary = shap_result.get("summary", "")
+                ip_tracker.record_suspicious_flow(
+                    src_ip=flow.get("src_ip", "Unknown"),
+                    alert_type=threat_type or predicted_state,
+                    threat_score=threat_score,
+                    ddos_score=ddos_score,
+                    dst_ip=flow.get("dst_ip"),
+                    dst_port=flow.get("dst_port"),
+                    protocol=flow.get("protocol"),
+                    shap_summary=shap_summary
+                )
+            except Exception:
+                pass  # Never crash the sniffer
     except Exception as detail_e:
         print(f"[Sniffer] Error appending to Active Flows: {detail_e}")
 

@@ -20,6 +20,8 @@ from models.db import Database
 from utils.email_service import EmailService
 from utils.traffic_monitor import TrafficMonitor
 from utils.engine_history import start_recorder, get_history
+from utils.ip_tracker import SuspiciousIPTracker
+from utils.explainer import explainer
 
 load_dotenv()
 
@@ -53,6 +55,7 @@ db = Database(
 
 email_service = EmailService(db)
 traffic_monitor = TrafficMonitor(db)
+ip_tracker = SuspiciousIPTracker(db)
 
 # Inject db into the global email_alerts singleton used by the sniffer.
 # This enables sniffer-triggered alerts to look up admin emails from the DB
@@ -541,6 +544,68 @@ def api_monitor_status():
                 'current_state': current_state
             }
         })
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+# =========================
+# NEW: SUSPICIOUS IP TRACKER ROUTES
+# =========================
+
+@app.route('/api/suspicious-ips')
+@login_required
+def api_suspicious_ips():
+    """Get all suspicious IPs."""
+    try:
+        risk_level = request.args.get('risk_level')
+        limit = int(request.args.get('limit', 100))
+        data = ip_tracker.get_all_suspicious_ips(limit=limit, risk_level=risk_level)
+        summary = ip_tracker.get_summary()
+        return jsonify({'success': True, 'data': data, 'summary': summary})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/suspicious-ips/<ip_address>')
+@login_required
+def api_ip_history(ip_address):
+    """Get full history for a specific IP."""
+    try:
+        data = ip_tracker.get_ip_history(ip_address)
+        return jsonify({'success': True, 'data': data})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/suspicious-ips/<ip_address>/block', methods=['POST'])
+@login_required
+def api_block_ip(ip_address):
+    """Block a suspicious IP (simulated)."""
+    try:
+        data = request.get_json() or {}
+        notes = data.get('notes', 'Manually blocked by admin')
+        success = ip_tracker.block_ip(ip_address, notes)
+        return jsonify({'success': success})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/suspicious-ips/<ip_address>/unblock', methods=['POST'])
+@login_required
+def api_unblock_ip(ip_address):
+    """Unblock an IP."""
+    try:
+        success = ip_tracker.unblock_ip(ip_address)
+        return jsonify({'success': success})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/explain', methods=['POST'])
+def api_explain():
+    """Explain a prediction using SHAP."""
+    try:
+        data = request.get_json() or {}
+        features = data.get('features', {})
+        if not features:
+            return jsonify({'success': False, 'error': 'No features provided'}), 400
+        explanation = explainer.explain(features)
+        return jsonify({'success': True, 'data': explanation})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 

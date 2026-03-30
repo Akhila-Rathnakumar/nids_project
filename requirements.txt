@@ -18,6 +18,7 @@ scikit-learn==1.6.1
 joblib==1.5.3
 pandas==2.3.3
 numpy==1.26.4
+shap==0.45.0
 
 # Network Packet Capture
 scapy==2.6.1

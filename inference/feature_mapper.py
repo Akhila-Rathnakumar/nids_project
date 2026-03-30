@@ -1,10 +1,12 @@
 import math
+import os
 
+import joblib
 import numpy as np
 import pandas as pd
 
 
-REQUIRED_FEATURES = [
+DEFAULT_FEATURE_ORDER = [
     "Flow Duration",
     "Total Fwd Packets",
     "Total Backward Packets",
@@ -29,8 +31,23 @@ REQUIRED_FEATURES = [
     "Avg Fwd Segment Size",
     "Active Mean",
     "Idle Mean",
+    "Init_Win_bytes_forward",
+    "Init_Win_bytes_backward",
+    "min_seg_size_forward",
 ]
 
+
+def _load_feature_order():
+    feature_path = "models/features.pkl"
+    if os.path.exists(feature_path):
+        try:
+            return list(joblib.load(feature_path))
+        except Exception:
+            return DEFAULT_FEATURE_ORDER
+    return DEFAULT_FEATURE_ORDER
+
+
+REQUIRED_FEATURES = _load_feature_order()
 FEATURES = REQUIRED_FEATURES
 
 
@@ -56,7 +73,7 @@ def build_detection_features(flow):
     flow_iat_mean = _safe_number(flow.get("flow_iat_mean", 0.0)) * 1_000_000.0
     flow_iat_std = _safe_number(flow.get("flow_iat_std", 0.0)) * 1_000_000.0
 
-    feature_dict = {
+    features = {
         "Flow Duration": duration_microseconds,
         "Total Fwd Packets": packet_count,
         "Total Backward Packets": 0.0,
@@ -79,14 +96,24 @@ def build_detection_features(flow):
         "URG Flag Count": _safe_number(flow.get("urg_count", 0.0)),
         "Average Packet Size": average_packet_size,
         "Avg Fwd Segment Size": average_packet_size,
-        "Active Mean": 0.0,
-        "Idle Mean": 0.0,
+        "Active Mean": _safe_number(flow.get("active_mean", 0.0)),
+        "Idle Mean": _safe_number(flow.get("idle_mean", 0.0)),
+        "Init_Win_bytes_forward": _safe_number(
+            flow.get("Init_Win_bytes_forward", flow.get("init_win_bytes_forward", 0.0))
+        ),
+        "Init_Win_bytes_backward": _safe_number(
+            flow.get("Init_Win_bytes_backward", flow.get("init_win_bytes_backward", 0.0))
+        ),
+        "min_seg_size_forward": _safe_number(
+            flow.get("min_seg_size_forward", flow.get("min_seg_size_fwd", 0.0))
+        ),
     }
 
-    for key, value in list(feature_dict.items()):
-        feature_dict[key] = _safe_number(value, 0.0)
+    ordered_features = {}
+    for feature_name in REQUIRED_FEATURES:
+        ordered_features[feature_name] = _safe_number(features.get(feature_name, 0.0), 0.0)
 
-    return feature_dict
+    return ordered_features
 
 
 def flow_to_features(flow):

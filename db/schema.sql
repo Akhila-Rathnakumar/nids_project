@@ -83,6 +83,36 @@ CREATE TABLE IF NOT EXISTS alert_state (
 ) ENGINE=InnoDB;
 
 -- =========================
+-- SUSPICIOUS IPS TRACKER
+-- =========================
+CREATE TABLE IF NOT EXISTS suspicious_ips (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    ip_address VARCHAR(50) NOT NULL,
+    first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    total_alerts INT DEFAULT 0,
+    max_threat_score FLOAT DEFAULT 0.0,
+    risk_level VARCHAR(20) DEFAULT 'LOW',
+    attack_types JSON,
+    is_blocked BOOLEAN DEFAULT FALSE,
+    notes TEXT,
+    UNIQUE KEY unique_ip (ip_address)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS ip_alert_history (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    ip_address VARCHAR(50) NOT NULL,
+    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    alert_type VARCHAR(100),
+    threat_score FLOAT,
+    ddos_score FLOAT,
+    dst_ip VARCHAR(50),
+    dst_port INT,
+    protocol VARCHAR(20),
+    shap_summary TEXT
+) ENGINE=InnoDB;
+
+-- =========================
 -- INITIAL DATA
 -- =========================
 

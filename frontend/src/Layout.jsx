@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link, Outlet, useNavigate } from 'react-router-dom';
-import { LayoutDashboard, Settings, ShieldAlert, LogOut, Menu, User, ChevronDown } from 'lucide-react';
+import { LayoutDashboard, Settings, ShieldAlert, LogOut, Menu, User, Search, Ban } from 'lucide-react';
 import axios from 'axios';
 
 export default function Layout() {
@@ -8,7 +8,6 @@ export default function Layout() {
     const [currentUser, setCurrentUser] = useState(null);
     const navigate = useNavigate();
 
-    // Fetch current user on mount
     useEffect(() => {
         const fetchUser = async () => {
             try {
@@ -35,16 +34,14 @@ export default function Layout() {
         navigate('/login');
     };
 
-    // Generate initials avatar from display_name or username
     const getInitials = (user) => {
         if (!user) return '?';
         const name = user.display_name || user.username || '?';
-        return name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
+        return name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase();
     };
 
     return (
         <div className="flex h-screen bg-transparent text-gray-100 font-sans overflow-hidden">
-            {/* Sidebar */}
             <aside className={`${sidebarOpen ? 'w-64' : 'w-20'} glass-panel border-r border-white/[0.07] flex flex-col m-4 mr-0 rounded-2xl transition-all duration-300`}>
                 <div className="px-4 py-5 border-b border-white/[0.07] flex items-center justify-between min-h-[76px]">
                     {sidebarOpen ? (
@@ -61,10 +58,11 @@ export default function Layout() {
                     <NavLink to="/app/dashboard" icon={<LayoutDashboard size={20} />} label="Dashboard" isOpen={sidebarOpen} />
                     <NavLink to="/app/admin" icon={<Settings size={20} />} label="Admin Panel" isOpen={sidebarOpen} />
                     <NavLink to="/app/alerts" icon={<ShieldAlert size={20} />} label="Alerts" isOpen={sidebarOpen} />
+                    <NavLink to="/app/suspicious-ips" icon={<Ban size={20} />} label="Security Watchlist" isOpen={sidebarOpen} />
+                    <NavLink to="/app/explainer" icon={<Search size={20} />} label="AI Explainer" isOpen={sidebarOpen} />
                     <NavLink to="/app/profile" icon={<User size={20} />} label="My Profile" isOpen={sidebarOpen} />
                 </nav>
 
-                {/* User info + Logout */}
                 <div className="p-4 border-t border-white/10 space-y-3">
                     {currentUser && sidebarOpen && (
                         <Link to="/app/profile" className="flex items-center space-x-3 p-2 rounded-xl hover:bg-white/10 transition-colors group">
@@ -96,7 +94,6 @@ export default function Layout() {
                 </div>
             </aside>
 
-            {/* Main Content */}
             <main className="flex-1 overflow-auto p-5">
                 <header className="glass-panel px-6 py-4 mb-8 flex items-center justify-between sticky top-0 z-20">
                     <h2 className="text-xl font-semibold text-white/90">IntrusionX</h2>

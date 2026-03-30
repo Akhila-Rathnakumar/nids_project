@@ -4,6 +4,8 @@ import Dashboard from './pages/Dashboard';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Profile from './pages/Profile';
+import SuspiciousIPs from './pages/SuspiciousIPs';
+import XAIExplainer from './pages/XAIExplainer';
 import AdminDashboard from './pages/admin/AdminDashboard';
 import AdminAlerts from './pages/admin/AdminAlerts';
 import AdminSettings from './pages/admin/AdminSettings';
@@ -22,6 +24,8 @@ function App() {
           <Route path="alerts" element={<AdminAlerts />} />
           <Route path="settings" element={<AdminSettings />} />
           <Route path="profile" element={<Profile />} />
+          <Route path="suspicious-ips" element={<SuspiciousIPs />} />
+          <Route path="explainer" element={<XAIExplainer />} />
         </Route>
       </Routes>
     </Router>

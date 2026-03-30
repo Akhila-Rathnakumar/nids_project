@@ -1,20 +1,30 @@
 import time
 import threading
 import os
+import builtins
 from collections import defaultdict, deque, Counter
+import numpy as np
 from scapy.all import sniff, IP, TCP, UDP, ICMP, rdpcap, Ether, PcapReader
-from flow_engine.flow_builder import flow_key, update_flow, expire_flows, flows, flow_lock
-from flow_engine.aggregator import update_aggregate, is_ddos_by_flow_count, reset_aggregates
-from inference.threat_inference import predict_threat, THREAT_THRESHOLD
-from inference.ddos_inference import predict_ddos, DDOS_THRESHOLD
+from flow_engine.flow_builder import flow_key, update_flow, expire_flows, flows, flow_lock, FLOW_TIMEOUT
+from flow_engine.aggregator import reset_aggregates
 from utils.email_service import email_alerts
+from utils.detection_service import detection_service, THREAT_THRESHOLD, DDOS_THRESHOLD
 import ipaddress
+
+
+def print(*args, **kwargs):
+    try:
+        return builtins.print(*args, **kwargs)
+    except UnicodeEncodeError:
+        safe_args = [str(arg).encode("ascii", "ignore").decode("ascii") for arg in args]
+        return builtins.print(*safe_args, **kwargs)
 
 # =========================
 # INTEGRATION EXPORTS
 # =========================
 ENGINE_STATE = {
     "current_state": "NORMAL",
+    "threat_type": None,
     "threat_score": 0.0,
     "ddos_score": 0.0,
     "running": False,
@@ -33,6 +43,8 @@ PENDING_ALERTS = deque()
 
 # NEW: Live Packet Inspector — stores last N flows with ML scores
 ACTIVE_FLOWS_DETAIL = deque(maxlen=50)
+DETAILED_FLOWS = {}
+detailed_flow_lock = threading.Lock()
 
 # NEW: Incident Timeline — tracks alert lifecycle
 INCIDENT_TIMELINE = {
@@ -42,6 +54,219 @@ INCIDENT_TIMELINE = {
     "current_incident_type": None,
     "history": deque(maxlen=10)  # last 10 incidents
 }
+
+
+def _conversation_key(src_ip, dst_ip, src_port, dst_port, protocol):
+    endpoint_a = (str(src_ip), int(src_port))
+    endpoint_b = (str(dst_ip), int(dst_port))
+    ordered = sorted((endpoint_a, endpoint_b), key=lambda item: (item[0], item[1]))
+    return (ordered[0][0], ordered[0][1], ordered[1][0], ordered[1][1], str(protocol))
+
+
+def _safe_packet_timestamp(packet):
+    packet_time = getattr(packet, "time", None)
+    try:
+        return float(packet_time) if packet_time is not None else time.time()
+    except (TypeError, ValueError):
+        return time.time()
+
+
+def _update_detailed_flow(src_ip, dst_ip, src_port, dst_port, protocol, packet_size, timestamp, tcp_flags=None, window_size=0):
+    key = _conversation_key(src_ip, dst_ip, src_port, dst_port, protocol)
+
+    with detailed_flow_lock:
+        flow = DETAILED_FLOWS.get(key)
+        if flow is None:
+            flow = {
+                "src_ip": str(src_ip),
+                "dst_ip": str(dst_ip),
+                "src_port": int(src_port),
+                "dst_port": int(dst_port),
+                "protocol": str(protocol),
+                "initiator": (str(src_ip), int(src_port)),
+                "responder": (str(dst_ip), int(dst_port)),
+                "start_time": timestamp,
+                "last_seen": timestamp,
+                "last_analyzed_time": 0.0,
+                "packets": [],
+                "timestamps": [],
+            }
+            DETAILED_FLOWS[key] = flow
+
+        direction = "fwd" if (str(src_ip), int(src_port)) == flow["initiator"] else "bwd"
+        flow["last_seen"] = timestamp
+        flow["packets"].append(
+            {
+                "direction": direction,
+                "size": int(packet_size),
+                "timestamp": float(timestamp),
+                "flags": {
+                    "SYN": bool((tcp_flags or {}).get("SYN", False)),
+                    "ACK": bool((tcp_flags or {}).get("ACK", False)),
+                    "URG": bool((tcp_flags or {}).get("URG", False)),
+                },
+                "window_size": int(window_size or 0),
+            }
+        )
+        flow["timestamps"].append(float(timestamp))
+
+
+def _detail_state_to_flow(flow_state):
+    packets = list(flow_state.get("packets", []))
+    timestamps = list(flow_state.get("timestamps", []))
+    duration = max((timestamps[-1] - timestamps[0]) if len(timestamps) >= 2 else 0.000001, 0.000001)
+
+    return {
+        "src_ip": flow_state.get("src_ip"),
+        "dst_ip": flow_state.get("dst_ip"),
+        "src_port": flow_state.get("src_port", 0),
+        "dst_port": flow_state.get("dst_port", 0),
+        "protocol": flow_state.get("protocol", "TCP"),
+        "start_time": flow_state.get("start_time", time.time()),
+        "last_seen": flow_state.get("last_seen", time.time()),
+        "duration": duration,
+        "packet_count": len(packets),
+        "byte_count": sum(int(packet.get("size", 0)) for packet in packets),
+        "packets": packets,
+        "timestamps": timestamps,
+    }
+
+
+def _expire_detailed_flows(force=False):
+    expired = []
+    now = time.time()
+
+    with detailed_flow_lock:
+        for key, flow_state in list(DETAILED_FLOWS.items()):
+            if not force and (now - flow_state.get("last_seen", now)) <= FLOW_TIMEOUT:
+                continue
+
+            src_port = int(flow_state.get("src_port", 0))
+            dst_port = int(flow_state.get("dst_port", 0))
+            if src_port == 53 or dst_port == 53:
+                del DETAILED_FLOWS[key]
+                continue
+
+            expired.append(_detail_state_to_flow(flow_state))
+            del DETAILED_FLOWS[key]
+
+    return expired
+
+
+def _build_features(flow):
+    """
+    Build the 27-feature dict from a completed flow.
+    flow is a dict with keys: packets, timestamps, src_ip, dst_ip,
+    src_port, dst_port, protocol
+    """
+    packets = flow.get('packets', [])
+    timestamps = flow.get('timestamps', [])
+
+    if not packets or not timestamps:
+        return None
+
+    # Separate forward and backward packets
+    # Forward = src_ip matches flow initiator
+    fwd_pkts = [p for p in packets if p.get('direction') == 'fwd']
+    bwd_pkts = [p for p in packets if p.get('direction') == 'bwd']
+
+    # If no direction tracking, split roughly by index
+    if not fwd_pkts and not bwd_pkts:
+        fwd_pkts = packets
+        bwd_pkts = []
+
+    fwd_sizes = [p.get('size', 0) for p in fwd_pkts]
+    bwd_sizes = [p.get('size', 0) for p in bwd_pkts]
+    all_sizes = [p.get('size', 0) for p in packets]
+
+    # Flow duration in MICROSECONDS
+    if len(timestamps) >= 2:
+        duration_us = (timestamps[-1] - timestamps[0]) * 1_000_000
+    else:
+        duration_us = 1
+
+    duration_sec = max(duration_us / 1_000_000, 0.000001)
+    total_bytes = sum(all_sizes)
+    total_packets = len(packets)
+
+    # Inter-arrival times in MICROSECONDS
+    iats = []
+    for i in range(1, len(timestamps)):
+        iats.append((timestamps[i] - timestamps[i - 1]) * 1_000_000)
+
+    fwd_times = sorted([p.get('timestamp', 0) for p in fwd_pkts])
+    bwd_times = sorted([p.get('timestamp', 0) for p in bwd_pkts])
+
+    fwd_iats = [(fwd_times[i] - fwd_times[i - 1]) * 1_000_000 for i in range(1, len(fwd_times))]
+    bwd_iats = [(bwd_times[i] - bwd_times[i - 1]) * 1_000_000 for i in range(1, len(bwd_times))]
+
+    # Flag counts
+    syn_count = sum(1 for p in packets if p.get('flags', {}).get('SYN', False))
+    ack_count = sum(1 for p in packets if p.get('flags', {}).get('ACK', False))
+    urg_count = sum(1 for p in packets if p.get('flags', {}).get('URG', False))
+
+    # TCP window sizes from first packets
+    init_win_fwd = 0
+    init_win_bwd = 0
+    for p in fwd_pkts:
+        if p.get('window_size', 0) > 0:
+            init_win_fwd = p.get('window_size', 0)
+            break
+    for p in bwd_pkts:
+        if p.get('window_size', 0) > 0:
+            init_win_bwd = p.get('window_size', 0)
+            break
+
+    def safe_mean(lst):
+        return float(np.mean(lst)) if lst else 0.0
+
+    def safe_std(lst):
+        return float(np.std(lst)) if lst else 0.0
+
+    def safe_max(lst):
+        return float(max(lst)) if lst else 0.0
+
+    def safe_min(lst):
+        return float(min(lst)) if lst else 0.0
+
+    features = {
+        'Flow Duration': float(duration_us),
+        'Total Fwd Packets': float(len(fwd_pkts)),
+        'Total Backward Packets': float(len(bwd_pkts)),
+        'Total Length of Fwd Packets': float(sum(fwd_sizes)),
+        'Total Length of Bwd Packets': float(sum(bwd_sizes)),
+        'Fwd Packet Length Max': safe_max(fwd_sizes),
+        'Fwd Packet Length Min': safe_min(fwd_sizes),
+        'Fwd Packet Length Mean': safe_mean(fwd_sizes),
+        'Bwd Packet Length Max': safe_max(bwd_sizes),
+        'Bwd Packet Length Min': safe_min(bwd_sizes),
+        'Bwd Packet Length Mean': safe_mean(bwd_sizes),
+        'Flow Bytes/s': float(total_bytes / duration_sec),
+        'Flow Packets/s': float(total_packets / duration_sec),
+        'Flow IAT Mean': safe_mean(iats),
+        'Flow IAT Std': safe_std(iats),
+        'Fwd IAT Mean': safe_mean(fwd_iats),
+        'Bwd IAT Mean': safe_mean(bwd_iats),
+        'SYN Flag Count': float(syn_count),
+        'ACK Flag Count': float(ack_count),
+        'URG Flag Count': float(urg_count),
+        'Average Packet Size': safe_mean(all_sizes),
+        'Avg Fwd Segment Size': safe_mean(fwd_sizes),
+        'Active Mean': float(duration_us / max(total_packets, 1)),
+        'Idle Mean': safe_mean(iats) if iats else 0.0,
+        'Init_Win_bytes_forward': float(init_win_fwd),
+        'Init_Win_bytes_backward': float(init_win_bwd),
+        'min_seg_size_forward': safe_min(fwd_sizes) if fwd_sizes else 20.0,
+    }
+
+    # CRITICAL — sanitize all values
+    # Replace any inf or NaN with 0
+    for key in features:
+        value = features[key]
+        if value != value or value == float('inf') or value == float('-inf'):
+            features[key] = 0.0
+
+    return features
 
 def reset_all_state():
     """Centralized state reset for both Live and Simulation modes"""
@@ -73,6 +298,8 @@ def reset_all_state():
     with flow_lock:
         flows.clear()
         ACTIVE_FLOWS_DETAIL.clear()
+    with detailed_flow_lock:
+        DETAILED_FLOWS.clear()
         
     reset_aggregates()
     EVENT_LOG.clear()
@@ -88,6 +315,7 @@ def reset_all_state():
     last_metrics_reset = time.time()
     
     with engine_state_lock:
+        ENGINE_STATE["threat_type"] = None
         ENGINE_STATE["threat_score"] = 0.0
         ENGINE_STATE["ddos_score"] = 0.0
         
@@ -228,16 +456,7 @@ last_metrics_reset = time.time()
 last_alert_time = 0.0
 RESET_TIMEOUT = 10.0 # Seconds before returning to NORMAL
 
-# Load Scientific Thresholds
-import json
-CONFIG_PATH = "models/thresholds.json"
-if os.path.exists(CONFIG_PATH):
-    with open(CONFIG_PATH, 'r') as f:
-        config = json.load(f)
-        THREAT_THR = config.get("threat_threshold", 0.75)
-        DDOS_THR = config.get("ddos_threshold", 0.80)
-else:
-    THREAT_THR, DDOS_THR = 0.75, 0.80
+THREAT_THR, DDOS_THR = THREAT_THRESHOLD, DDOS_THRESHOLD
 
 def update_system_state(threat_prob, ddos_prob, flow_context):
     """
@@ -384,10 +603,14 @@ def normal_state_heartbeat():
                 "incident_type": INCIDENT_TIMELINE["current_incident_type"]
             })
             current_state = "NORMAL"
+            with engine_state_lock:
+                ENGINE_STATE["threat_type"] = None
 
         # Organically decay Threat and DDoS scores so the dashboard graph returns to 0
         if current_state == "NORMAL":
             with engine_state_lock:
+                if ENGINE_STATE["threat_score"] < THREAT_THR and ENGINE_STATE["ddos_score"] < DDOS_THR:
+                    ENGINE_STATE["threat_type"] = None
                 ENGINE_STATE["threat_score"] *= 0.98
                 ENGINE_STATE["ddos_score"] *= 0.98
                 if ENGINE_STATE["threat_score"] < 0.01: ENGINE_STATE["threat_score"] = 0.0
@@ -431,10 +654,21 @@ def packet_handler(packet):
     dst = packet[IP].dst
     proto = "OTHER"; sport = 0; dport = 0
 
+    tcp_flags = None
+    window_size = 0
     if TCP in packet:
         proto = "TCP"
         with metrics_lock: metrics["protocols"]["TCP"] += 1
         tcp = packet[TCP]; sport = tcp.sport; dport = tcp.dport
+        window_size = int(getattr(tcp, "window", 0) or 0)
+        tcp_flags = {
+            "syn": bool(tcp.flags & 0x02),
+            "ack": bool(tcp.flags & 0x10),
+            "urg": bool(tcp.flags & 0x20),
+            "SYN": bool(tcp.flags & 0x02),
+            "ACK": bool(tcp.flags & 0x10),
+            "URG": bool(tcp.flags & 0x20),
+        }
         with metrics_lock: metrics["dst_ports"][f"TCP/{dport}"] += 1
         # Update Fan-out Context
         fan_out_tracker[src].add(dport)
@@ -478,70 +712,98 @@ def packet_handler(packet):
 
     pkt_data = {"ip": {"src": src, "dst": dst}, "sport": sport, "dport": dport, "proto": proto}
     key = flow_key(pkt_data)
-    update_flow(key, pkt_len)
+    packet_time = _safe_packet_timestamp(packet)
+    _update_detailed_flow(src, dst, sport, dport, proto, pkt_len, packet_time, tcp_flags=tcp_flags, window_size=window_size)
+    update_flow(key, pkt_len, tcp_flags=tcp_flags, packet_time=packet_time)
 
 def perform_ml_inference(flow):
     """Runs ML models and drives the system state machine."""
-    # Inject Contextual Features
     flow['fan_in'] = len(fan_in_tracker.get(flow['dst_ip'], set()))
     flow['fan_out'] = len(fan_out_tracker.get(flow['src_ip'], set()))
-    
+
+    feature_dict = _build_features(flow)
+    if not feature_dict:
+        return 0.0, 0.0, "Insufficient flow data", {
+            "prediction": "Normal",
+            "confidence": 0.0,
+            "threat_type": None,
+            "features": {},
+        }
     try:
-        # Unified Inference Call
-        threat_score, reason = predict_threat(flow, return_score=True)
-        ddos_score = predict_ddos(flow)
+        prediction = detection_service.predict(feature_dict)
+        predicted_state = prediction.get("state", "NORMAL")
+        threat_score = float(prediction.get("threat_score", 0.0))
+        ddos_score = float(prediction.get("ddos_score", 0.0))
+        threat_type = prediction.get("threat_type")
+        confidence = round(float(prediction.get("confidence", 0.0)) / 100.0, 4)
     except Exception as e:
-        print(f"❌ ML Inference Failure: {e}")
-        return 0.0, 0.0, "Inference Error"
+        print(f"[Sniffer] ML Inference Failure: {e}")
+        return 0.0, 0.0, "Inference Error", {
+            "prediction": "Normal",
+            "confidence": 0.0,
+            "threat_type": None,
+            "features": feature_dict,
+        }
 
     try:
         duration = max(flow.get("duration", time.time() - flow.get("start_time", time.time())), 0.001)
-        
-        detection_reason = reason
-        if ddos_score >= DDOS_THRESHOLD:
-            detection_reason = f"ML DDoS ({ddos_score:.2f})"
-        elif threat_score >= THREAT_THRESHOLD:
-            detection_reason = f"ML Threat ({threat_score:.2f} | {reason})"
+        display_prediction = {
+            "NORMAL": "Normal",
+            "THREAT": "Threat",
+            "DDOS": "DDoS",
+        }.get(predicted_state, "Normal")
 
-        # Re-enable Volumetric Override during Inference for massive isolated-flow SYN floods
-        is_ddos_flag, agg = is_ddos_by_flow_count(flow.get("dst_ip", ""))
-        
-        apply_override = False
-        if ENGINE_STATE.get("data_source") == "SIMULATION" and is_ddos_flag:
-            apply_override = True
-        elif ENGINE_STATE.get("data_source") == "LIVE" and agg.get("flow_count", 0) >= 150:
-            apply_override = True
-            
-        if apply_override:
-            ddos_score = max(ddos_score, 0.99)
-            detection_reason = f"ML DDoS ({ddos_score:.2f}) | Volumetric Overload"
-            
+        if predicted_state == "DDOS":
+            detection_reason = f"{threat_type or 'DDoS Likely'} ({confidence:.2%})"
+        elif predicted_state == "THREAT":
+            detection_reason = f"{threat_type or 'Threat Detected'} ({confidence:.2%})"
+        else:
+            detection_reason = "Normal traffic"
+
         ACTIVE_FLOWS_DETAIL.append({
-            "src_ip": flow.get("src_ip", "Unknown"),
-            "dst_ip": flow.get("dst_ip", "Unknown"),
-            "src_port": flow.get("src_port", 0),
-            "dst_port": flow.get("dst_port", 0),
-            "protocol": flow.get("protocol", "TCP"),
-            "duration": round(duration, 4),
-            "packet_count": flow.get("packet_count", 0),
-            "byte_count": flow.get("byte_count", 0),
+            "src_ip":             flow.get("src_ip", "Unknown"),
+            "dst_ip":             flow.get("dst_ip", "Unknown"),
+            "src_port":           flow.get("src_port", 0),
+            "dst_port":           flow.get("dst_port", 0),
+            "protocol":           flow.get("protocol", "TCP"),
+            "duration":           round(duration, 4),
+            "packet_count":       flow.get("packet_count", 0),
+            "byte_count":         flow.get("byte_count", 0),
+            "features":           feature_dict,
+            "threat_type":        threat_type,
             "threat_probability": round(float(threat_score), 4),
-            "ddos_probability": round(float(ddos_score), 4),
-            "detection_reason": detection_reason or "Normal traffic",
-            "timestamp": time.strftime("%H:%M:%S")
+            "ddos_probability":   round(float(ddos_score), 4),
+            "prediction":         display_prediction,
+            "confidence":         confidence,
+            "is_ddos":            predicted_state == "DDOS" or ddos_score >= DDOS_THRESHOLD,
+            "ddos_label":         display_prediction,
+            "detection_reason":   detection_reason or "Normal traffic",
+            "timestamp":          time.strftime("%H:%M:%S"),
         })
     except Exception as detail_e:
-        print(f"⚠️ Error appending to Active Flows: {detail_e}")
+        print(f"[Sniffer] Error appending to Active Flows: {detail_e}")
 
-    # Drive global state transition (Ensure it triggers if Volumetric overrode the score)
     update_system_state(threat_score, ddos_score, flow)
-    
-    # Update display metrics (Use MAX so normal flows don't instantly erase peak warnings)
-    with engine_state_lock:
-        ENGINE_STATE['threat_score'] = max(ENGINE_STATE.get('threat_score', 0.0), threat_score)
-        ENGINE_STATE['ddos_score'] = max(ENGINE_STATE.get('ddos_score', 0.0), ddos_score)
 
-    return threat_score, ddos_score, detection_reason
+    with engine_state_lock:
+        previous_threat = float(ENGINE_STATE.get('threat_score', 0.0))
+        previous_ddos = float(ENGINE_STATE.get('ddos_score', 0.0))
+        ENGINE_STATE['threat_score'] = max(previous_threat, threat_score)
+        ENGINE_STATE['ddos_score'] = max(previous_ddos, ddos_score)
+
+        if predicted_state != "NORMAL" and (
+            ddos_score >= previous_ddos or
+            threat_score >= previous_threat or
+            not ENGINE_STATE.get("threat_type")
+        ):
+            ENGINE_STATE["threat_type"] = threat_type
+
+    return threat_score, ddos_score, detection_reason, {
+        "prediction": display_prediction,
+        "confidence": confidence,
+        "threat_type": threat_type,
+        "features": feature_dict,
+    }
 
 def handle_expired_flow(flow):
     global current_state, ddos_active, last_state_log
@@ -558,20 +820,7 @@ def handle_expired_flow(flow):
         if len(q) >= BRUTE_THRESHOLD: log_event(f"Potential bruteforce from {flow['src_ip']}", flow['protocol'], "LOW", "HEURISTIC_BRUTEFORCE", flow['dst_ip'])
 
     # ML Inference
-    score, ddos_pred, detection_reason = perform_ml_inference(flow)
-
-    # Volumetric Aggregation (Only on expiration to avoid double counting)
-    update_aggregate(flow)
-    is_ddos_flag, agg = is_ddos_by_flow_count(flow["dst_ip"])
-    
-    apply_override = False
-    if ENGINE_STATE.get("data_source") == "SIMULATION" and is_ddos_flag:
-        apply_override = True
-    elif ENGINE_STATE.get("data_source") == "LIVE" and agg.get("flow_count", 0) >= 150:
-        apply_override = True
-        
-    if apply_override:
-        detection_reason = (detection_reason or "") + " | Volumetric High"
+    score, ddos_pred, detection_reason, prediction_meta = perform_ml_inference(flow)
 
     # NEW: Store flow detail for Live Packet Inspector
     duration = max(flow["duration"], 0.001)
@@ -584,17 +833,14 @@ def handle_expired_flow(flow):
         "duration": round(duration, 4),
         "packet_count": flow["packet_count"],
         "byte_count": flow["byte_count"],
-        "features": {
-            "duration": round(duration, 4),
-            "packet_rate": round(flow["packet_count"] / duration, 2),
-            "byte_rate": round(flow["byte_count"] / duration, 2),
-            "protocol_tcp": 1 if flow["protocol"] == "TCP" else 0,
-            "fan_in": flow.get('fan_in', 1),
-            "fan_out": flow.get('fan_out', 1),
-            "payload_ratio": round(flow["byte_count"] / max(flow["packet_count"] * 40, 1), 4)
-        },
+        "features": prediction_meta.get("features", _build_features(flow) or {}),
+        "threat_type": prediction_meta.get("threat_type"),
         "threat_probability": round(float(score), 4),
         "ddos_probability": round(float(ddos_pred), 4),
+        "prediction": prediction_meta.get("prediction", "Normal"),
+        "confidence": prediction_meta.get("confidence", 0.0),
+        "is_ddos": ddos_pred >= DDOS_THRESHOLD,
+        "ddos_label": prediction_meta.get("prediction", "Normal"),
         "detection_reason": detection_reason or "Normal traffic",
         "timestamp": time.strftime("%H:%M:%S")
     })
@@ -607,32 +853,22 @@ def periodic_expirer():
     """Background thread to handle finished flows and inspect active ones (In-Flight Inference)."""
     while not stop_sniffing.is_set():
         # 1. Process finished (expired) flows
-        expired = expire_flows()
-        for flow in expired: handle_expired_flow(flow)
-        
+        expire_flows()
+        expired = _expire_detailed_flows()
+        for flow in expired:
+            handle_expired_flow(flow)
+
         # 2. In-Flight Inference: Inspect long-lived active flows
         now = time.time()
         flows_to_analyze = []
-        with flow_lock:
-            active_keys = list(flows.keys())
-            for key in active_keys:
-                flow = flows.get(key)
-                if flow:
-                    flow_age = now - flow.get('start_time', now)
-                    last_analyzed = flow.get('last_analyzed_time', 0)
-                    
-                    if flow_age > 2.0 and (now - last_analyzed) > 2.0:
-                        # Flow has been open for 2s+ and not analyzed in 2s
-                        flow['last_analyzed_time'] = now  # Mark it so we don't spam inference
-                        # Create a copy to pass to inference to keep critical section short
-                        flow_copy = flow.copy()
-                        # Add key info to flow_copy for context (needed by update_system_state)
-                        flow_copy.update({
-                            "src_ip": key[0], "dst_ip": key[1],
-                            "src_port": key[2], "dst_port": key[3],
-                            "protocol": key[4]
-                        })
-                        flows_to_analyze.append(flow_copy)
+        with detailed_flow_lock:
+            for flow_state in DETAILED_FLOWS.values():
+                flow_age = now - flow_state.get('start_time', now)
+                last_analyzed = flow_state.get('last_analyzed_time', 0)
+
+                if flow_age > 2.0 and (now - last_analyzed) > 2.0:
+                    flow_state['last_analyzed_time'] = now
+                    flows_to_analyze.append(_detail_state_to_flow(flow_state))
                         
         # Execute ML operations safely OUTSIDE the global thread lock
         for f in flows_to_analyze:
@@ -761,8 +997,10 @@ def replay_pcap(pcap_file):
             print("🏁 End of PCAP. Looping back to start...")
         
         # FINAL FLUSH
-        expired = expire_flows()
-        for flow in expired: handle_expired_flow(flow)
+        expire_flows()
+        expired = _expire_detailed_flows(force=True)
+        for flow in expired:
+            handle_expired_flow(flow)
             
     except Exception as e: 
         print(f"❌ Simulation Error: {e}")

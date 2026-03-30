@@ -1,0 +1,9 @@
+✅ New models loaded: model_binary + model_threat
+✅ Database Pool Created: nids_new2
+✅ DB migrations applied (display_name, avatar_url)
+ * Serving Flask app 'app'
+ * Debug mode: on
+✅ New models loaded: model_binary + model_threat
+✅ Database Pool Created: nids_new2
+✅ DB migrations applied (display_name, avatar_url)
+⚠️ Port 5001 unavailable, using 127.0.0.1:5002

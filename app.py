@@ -7,6 +7,7 @@ from functools import wraps
 import json
 from datetime import datetime, timedelta
 import os
+import socket
 import time
 import threading
 from dotenv import load_dotenv
@@ -354,6 +355,7 @@ def api_dashboard_stats():
             'success': True,
             'data': {
                 'network_status': network_status,
+                'threat_type': ENGINE_STATE.get('threat_type') or 'None',
                 'active_flows': active_flows,
                 'threat_score': threat_score,
                 'ddos_risk': ddos_risk,
@@ -543,5 +545,41 @@ def api_monitor_status():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 if __name__ == '__main__':
-    port = int(os.environ.get('PORT', 5000))
-    app.run(host='0.0.0.0', port=port, debug=True)
+    def _can_bind(host, port):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.bind((host, port))
+            return True
+        except OSError:
+            return False
+        finally:
+            sock.close()
+
+    def _resolve_bind_target():
+        requested_host = os.environ.get('HOST') or os.environ.get('APP_HOST') or '127.0.0.1'
+        requested_port = int(os.environ.get('PORT', 5000))
+
+        primary = (requested_host, requested_port)
+        candidates = [primary]
+
+        if requested_host != '127.0.0.1':
+            candidates.append(('127.0.0.1', requested_port))
+
+        for host, port in candidates:
+            if _can_bind(host, port):
+                if (host, port) != primary:
+                    print(f"⚠️ Bind fallback: {requested_host}:{requested_port} unavailable, using {host}:{port}")
+                return host, port
+
+        for port in range(requested_port + 1, requested_port + 11):
+            if _can_bind('127.0.0.1', port):
+                print(f"⚠️ Port {requested_port} unavailable, using 127.0.0.1:{port}")
+                return '127.0.0.1', port
+
+        raise OSError(
+            f"Could not bind Flask server to {requested_host}:{requested_port} "
+            f"or fallback ports {requested_port + 1}-{requested_port + 10}"
+        )
+
+    host, port = _resolve_bind_target()
+    app.run(host=host, port=port, debug=True)

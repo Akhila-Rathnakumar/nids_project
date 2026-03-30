@@ -59,10 +59,10 @@ def main():
     # Check ML models
     print("\nChecking ML models...")
     model_files = [
-        'models/ThreatDeployModel.pkl',
-        'models/DDoSDeployModel.pkl',
-        'models/Scaler_Threat_Deploy.pkl',
-        'models/Scaler_DDoS_Deploy.pkl'
+        'models/model_binary.pkl',
+        'models/model_threat.pkl',
+        'models/label_encoder.pkl',
+        'models/features.pkl'
     ]
     
     missing_models = []

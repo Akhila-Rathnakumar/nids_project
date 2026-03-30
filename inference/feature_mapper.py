@@ -1,82 +1,100 @@
+import math
+
 import numpy as np
 import pandas as pd
-import joblib
-import os
 
-# =========================
-# FEATURE CONTRACT SETUP
-# =========================
-# Path to the feature order exported from the training notebook
-FEATURE_ORDER_PATH = "models/feature_order.pkl"
 
-if os.path.exists(FEATURE_ORDER_PATH):
-    FEATURES = joblib.load(FEATURE_ORDER_PATH)
-    print(f"✅ Loaded feature contract from {FEATURE_ORDER_PATH}")
-else:
-    # Scientific Fallback (Matches training exactly)
-    FEATURES = [
-        "duration", "packet_count", "byte_count", "packet_rate", "byte_rate",
-        "proto_tcp", "proto_udp", "proto_icmp",
-        "src_ip_fan_in", "dst_port_fan_out", "payload_header_ratio"
-    ]
-    print("⚠️ Warning: feature_order.pkl not found. Using hardcoded 11-feature contract.")
+REQUIRED_FEATURES = [
+    "Flow Duration",
+    "Total Fwd Packets",
+    "Total Backward Packets",
+    "Total Length of Fwd Packets",
+    "Total Length of Bwd Packets",
+    "Fwd Packet Length Max",
+    "Fwd Packet Length Min",
+    "Fwd Packet Length Mean",
+    "Bwd Packet Length Max",
+    "Bwd Packet Length Min",
+    "Bwd Packet Length Mean",
+    "Flow Bytes/s",
+    "Flow Packets/s",
+    "Flow IAT Mean",
+    "Flow IAT Std",
+    "Fwd IAT Mean",
+    "Bwd IAT Mean",
+    "SYN Flag Count",
+    "ACK Flag Count",
+    "URG Flag Count",
+    "Average Packet Size",
+    "Avg Fwd Segment Size",
+    "Active Mean",
+    "Idle Mean",
+]
 
-def flow_to_features(flow):
-    """
-    STRICT MAPPING: Converts raw flow to the 11-feature vector.
-    Ensures NaN/Inf handling, order, and names match training exactly.
-    """
-    # 1. Base Metrics
-    duration = max(flow.get("duration", 0), 0.000001) # Avoid div by zero
-    packet_count = flow.get("packet_count", 0)
-    byte_count = flow.get("byte_count", 0)
+FEATURES = REQUIRED_FEATURES
 
-    # 2. Rates
-    packet_rate = packet_count / duration
-    byte_rate = byte_count / duration
 
-    # 3. Protocol One-Hot (TCP=6, UDP=17, ICMP=1)
-    proto = str(flow.get("protocol", "")).upper()
-    proto_num = flow.get("protocol_numeric", 0)
-    
-    is_tcp = 1 if (proto == "TCP" or proto_num == 6) else 0
-    is_udp = 1 if (proto == "UDP" or proto_num == 17) else 0
-    is_icmp = 1 if (proto == "ICMP" or proto_num == 1) else 0
+def _safe_number(value, default=0.0):
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return default
 
-    # 4. Contextual Features (Injected by sniffer)
-    fan_in = flow.get("fan_in", 1)
-    fan_out = flow.get("fan_out", 1)
+    if not math.isfinite(numeric):
+        return default
+    return numeric
 
-    # 5. Behavioral: Payload-to-Header Ratio (40 bytes overhead)
-    payload_ratio = byte_count / max(packet_count * 40, 1)
 
-    # 6. Data Assembly
-    data = {
-        "duration": round(duration, 6),
-        "packet_count": packet_count,
-        "byte_count": byte_count,
-        "packet_rate": round(packet_rate, 4),
-        "byte_rate": round(byte_rate, 4),
-        "proto_tcp": is_tcp,
-        "proto_udp": is_udp,
-        "proto_icmp": is_icmp,
-        "src_ip_fan_in": fan_in,
-        "dst_port_fan_out": fan_out,
-        "payload_header_ratio": round(payload_ratio, 6)
+def build_detection_features(flow):
+    duration_seconds = max(_safe_number(flow.get("duration", 0.0)), 0.000001)
+    duration_microseconds = duration_seconds * 1_000_000.0
+    packet_count = _safe_number(flow.get("packet_count", 0.0))
+    byte_count = _safe_number(flow.get("byte_count", 0.0))
+    packet_length_max = _safe_number(flow.get("packet_length_max", 0.0))
+    packet_length_min = _safe_number(flow.get("packet_length_min", 0.0))
+    average_packet_size = byte_count / max(packet_count, 1.0)
+    flow_iat_mean = _safe_number(flow.get("flow_iat_mean", 0.0)) * 1_000_000.0
+    flow_iat_std = _safe_number(flow.get("flow_iat_std", 0.0)) * 1_000_000.0
+
+    feature_dict = {
+        "Flow Duration": duration_microseconds,
+        "Total Fwd Packets": packet_count,
+        "Total Backward Packets": 0.0,
+        "Total Length of Fwd Packets": byte_count,
+        "Total Length of Bwd Packets": 0.0,
+        "Fwd Packet Length Max": packet_length_max,
+        "Fwd Packet Length Min": packet_length_min,
+        "Fwd Packet Length Mean": average_packet_size,
+        "Bwd Packet Length Max": 0.0,
+        "Bwd Packet Length Min": 0.0,
+        "Bwd Packet Length Mean": 0.0,
+        "Flow Bytes/s": byte_count / duration_seconds,
+        "Flow Packets/s": packet_count / duration_seconds,
+        "Flow IAT Mean": flow_iat_mean,
+        "Flow IAT Std": flow_iat_std,
+        "Fwd IAT Mean": flow_iat_mean,
+        "Bwd IAT Mean": 0.0,
+        "SYN Flag Count": _safe_number(flow.get("syn_count", 0.0)),
+        "ACK Flag Count": _safe_number(flow.get("ack_count", 0.0)),
+        "URG Flag Count": _safe_number(flow.get("urg_count", 0.0)),
+        "Average Packet Size": average_packet_size,
+        "Avg Fwd Segment Size": average_packet_size,
+        "Active Mean": 0.0,
+        "Idle Mean": 0.0,
     }
 
-    df = pd.DataFrame([data])
+    for key, value in list(feature_dict.items()):
+        feature_dict[key] = _safe_number(value, 0.0)
 
-    # 7. Robust Preprocessing (Matches Training Notebook)
+    return feature_dict
+
+
+def flow_to_features(flow):
+    df = pd.DataFrame([build_detection_features(flow)], columns=REQUIRED_FEATURES)
     df.replace([np.inf, -np.inf], 0, inplace=True)
     df.fillna(0, inplace=True)
-
-    # 8. ENFORCE ORDER & SANITY CHECK
-    try:
-        df = df[FEATURES]
-    except KeyError as e:
-        raise ValueError(f"CRITICAL: Inference feature mismatch! Missing {e}")
-
-    assert list(df.columns) == FEATURES, "Feature order corruption detected!"
-    
     return df
+
+
+def extract_ddos_features(flow):
+    return flow_to_features(flow)

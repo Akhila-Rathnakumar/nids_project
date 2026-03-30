@@ -2,8 +2,8 @@
 -- NIDS DATABASE SCHEMA (MySQL)
 -- =========================
 
-CREATE DATABASE IF NOT EXISTS nids_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE nids_db;
+CREATE DATABASE IF NOT EXISTS nids_new2 CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE nids_new2;
 
 -- =========================
 -- ADMINS TABLE

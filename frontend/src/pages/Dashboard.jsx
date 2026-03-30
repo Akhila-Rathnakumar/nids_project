@@ -32,6 +32,7 @@ ChartJS.register(
 export default function Dashboard() {
     const [stats, setStats] = useState({
         network_status: 'NORMAL',
+        threat_type: null,
         active_flows: 0,
         threat_score: 0,
         ddos_risk: 0
@@ -60,12 +61,89 @@ export default function Dashboard() {
     const [selectedFlow, setSelectedFlow] = useState(null);
     const [hasTraffic, setHasTraffic] = useState(false);  // true when monitoring produces real data
     const [isMonitoring, setIsMonitoring] = useState(false);
+    const [previousStatus, setPreviousStatus] = useState(null);
+    const [toastMessage, setToastMessage] = useState(null);
 
     useEffect(() => {
         fetchData();
         const interval = setInterval(fetchData, 3000);
         return () => clearInterval(interval);
     }, []);
+
+    useEffect(() => {
+        const currentStatus = stats.network_status;
+        const formattedThreatType = formatThreatTypeLabel(stats.threat_type);
+        if (!currentStatus) return;
+
+        if (previousStatus === null) {
+            setPreviousStatus(currentStatus);
+            return;
+        }
+
+        if (currentStatus === previousStatus) {
+            return;
+        }
+
+        if (currentStatus === 'THREAT' && previousStatus === 'NORMAL') {
+            setToastMessage({
+                id: Date.now(),
+                type: 'warning',
+                message: '⚠ Warning: DDoS attack predicted',
+                autoClose: 8000,
+            });
+        } else if (currentStatus === 'DDOS' && (previousStatus === 'NORMAL' || previousStatus === 'THREAT')) {
+            setToastMessage({
+                id: Date.now(),
+                type: 'critical',
+                message: '🚨 Alert: DDoS attack detected!',
+                autoClose: null,
+            });
+        } else if (currentStatus === 'NORMAL' && (previousStatus === 'THREAT' || previousStatus === 'DDOS')) {
+            setToastMessage({
+                id: Date.now(),
+                type: 'success',
+                message: '✅ Network returned to normal',
+                autoClose: 5000,
+            });
+        }
+
+        if (currentStatus === 'THREAT' && previousStatus === 'NORMAL') {
+            setToastMessage({
+                id: Date.now(),
+                type: 'warning',
+                message: `Warning: ${(formattedThreatType || 'THREAT')} predicted`,
+                autoClose: 8000,
+            });
+        } else if (currentStatus === 'DDOS' && (previousStatus === 'NORMAL' || previousStatus === 'THREAT')) {
+            setToastMessage({
+                id: Date.now(),
+                type: 'critical',
+                message: `Alert: ${(formattedThreatType || 'THREAT')} detected!`,
+                autoClose: null,
+            });
+        } else if (currentStatus === 'NORMAL' && (previousStatus === 'THREAT' || previousStatus === 'DDOS')) {
+            setToastMessage({
+                id: Date.now(),
+                type: 'success',
+                message: 'Network returned to normal',
+                autoClose: 5000,
+            });
+        }
+
+        setPreviousStatus(currentStatus);
+    }, [previousStatus, stats.network_status, stats.threat_type]);
+
+    useEffect(() => {
+        if (!toastMessage?.autoClose) return;
+
+        const timeoutId = setTimeout(() => {
+            setToastMessage((currentToast) => (
+                currentToast?.id === toastMessage.id ? null : currentToast
+            ));
+        }, toastMessage.autoClose);
+
+        return () => clearTimeout(timeoutId);
+    }, [toastMessage]);
 
     const fetchData = async () => {
         try {
@@ -224,29 +302,97 @@ export default function Dashboard() {
         return 'text-gray-500';
     };
 
+    const getStatusTextClass = (status) => {
+        if (status === 'THREAT' || status === 'DDOS') return 'animate-pulse';
+        return '';
+    };
+
     const getProbColor = (prob) => {
-        if (prob >= 0.7) return 'text-red-400';
+        if (prob > 0.72) return 'text-red-400';
         if (prob >= 0.4) return 'text-amber-400';
         return 'text-green-400';
     };
 
     const getProbBg = (prob) => {
-        if (prob >= 0.7) return 'bg-red-500';
+        if (prob > 0.72) return 'bg-red-500';
         if (prob >= 0.4) return 'bg-amber-500';
         return 'bg-green-500';
     };
+
+    // Multi-class prediction badge style
+    const getPredictionStyle = (pred) => {
+        if (pred === 'DDoS')   return { bg: 'bg-red-500/20',    text: 'text-red-300',    border: 'border-red-500/40' };
+        if (pred === 'Threat') return { bg: 'bg-amber-500/20',  text: 'text-amber-300',  border: 'border-amber-500/40' };
+        return                        { bg: 'bg-green-500/20',   text: 'text-green-300',  border: 'border-green-500/40' };
+    };
+
+    const getRowBg = (pred) => {
+        if (pred === 'DDoS')   return 'bg-red-500/5 hover:bg-red-500/10';
+        if (pred === 'Threat') return 'bg-amber-500/5 hover:bg-amber-500/10';
+        return 'hover:bg-white/10';
+    };
+
+    const getSeverityBorderClass = (severity) => {
+        if (severity === 'INFO') return 'border-green-500';
+        if (severity === 'HIGH') return 'border-amber-500';
+        if (severity === 'CRITICAL') return 'border-red-500';
+        return 'border-blue-500';
+    };
+
+    const formatPercent = (value) => `${(Number(value || 0) * 100).toFixed(1)}%`;
+    const formattedThreatType = formatThreatTypeLabel(stats.threat_type);
+
+    const networkStatusLabel = stats.network_status === 'NORMAL'
+        ? 'Normal'
+        : formattedThreatType
+            ? `${formattedThreatType} DETECTED`
+            : 'Generic Threat';
 
     const hasActiveIncident = timeline.start_time && !timeline.recovery_time;
     const hasRecentIncident = timeline.start_time !== null;
 
     return (
         <div className="space-y-10">
+            <NetworkStateBanner
+                networkStatus={stats.network_status}
+                threatType={stats.threat_type}
+                threatScore={stats.threat_score}
+                ddosRisk={stats.ddos_risk}
+            />
+
+            {toastMessage && (
+                <ToastNotification
+                    type={toastMessage.type}
+                    message={toastMessage.message}
+                    onClose={() => setToastMessage(null)}
+                />
+            )}
+
             {/* Status Cards */}
             <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
-                <StatusCard title="Network Status" value={stats.network_status} icon={<Radio size={24} />} color={getStatusColor(stats.network_status)} />
+                <StatusCard
+                    title="Network Status"
+                    value={networkStatusLabel}
+                    icon={<Radio size={24} />}
+                    color={getStatusColor(stats.network_status)}
+                    valueClassName={getStatusTextClass(stats.network_status)}
+                    statusDot={stats.network_status === 'NORMAL'}
+                />
                 <StatusCard title="Active Flows" value={stats.active_flows} icon={<Activity size={24} />} color="text-blue-400" />
-                <StatusCard title="Threat Score" value={stats.threat_score.toFixed(3)} icon={<Shield size={24} />} color="text-amber-400" />
-                <StatusCard title="DDoS Risk" value={stats.ddos_risk.toFixed(3)} icon={<AlertTriangle size={24} />} color="text-red-400" />
+                <StatusCard
+                    title="Threat Score"
+                    value={formatPercent(stats.threat_score)}
+                    icon={<Shield size={24} />}
+                    color={getProbColor(stats.threat_score)}
+                    progress={stats.threat_score}
+                />
+                <StatusCard
+                    title="DDoS Risk"
+                    value={formatPercent(stats.ddos_risk)}
+                    icon={<AlertTriangle size={24} />}
+                    color={getProbColor(stats.ddos_risk)}
+                    progress={stats.ddos_risk}
+                />
             </div>
 
             {/* === NEW: Incident Timeline === */}
@@ -415,7 +561,7 @@ export default function Dashboard() {
                             <p className="text-gray-500 text-center py-4">No recent events</p>
                         ) : (
                             events.map((evt, i) => (
-                                <div key={i} className="flex items-start p-4 bg-white/5 rounded-xl text-sm border-l-4 border-blue-500 hover:bg-white/10 transition-colors">
+                                <div key={i} className={`flex items-start p-4 bg-white/5 rounded-xl text-sm border-l-4 ${getSeverityBorderClass(evt.severity)} hover:bg-white/10 transition-colors`}>
                                     <div className="flex-1">
                                         <div className="flex justify-between mb-1">
                                             <span className={`font-bold ${evt.severity === 'HIGH' || evt.severity === 'CRITICAL' ? 'text-red-400' : 'text-blue-300'}`}>
@@ -447,44 +593,55 @@ export default function Dashboard() {
                                 <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Source</th>
                                 <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Destination</th>
                                 <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Proto</th>
-                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Packets</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Pkts</th>
                                 <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Bytes</th>
-                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Threat</th>
-                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">DDoS</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Prediction</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Confidence</th>
+                                <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Threat P</th>
                                 <th className="p-3 font-bold text-xs uppercase tracking-wider text-gray-400">Reason</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-white/5">
                             {flowsData.length === 0 ? (
-                                <tr><td colSpan="9" className="p-6 text-center text-gray-500">No flow data yet — start monitoring to see flows</td></tr>
+                                <tr><td colSpan="10" className="p-6 text-center text-gray-500">No flow data yet — start monitoring to see flows</td></tr>
                             ) : (
-                                flowsData.map((flow, i) => (
-                                    <tr
-                                        key={i}
-                                        onClick={() => setSelectedFlow(flow)}
-                                        className={`hover:bg-white/10 cursor-pointer transition-colors ${flow.threat_probability >= 0.7 ? 'bg-red-500/5' : ''}`}
-                                    >
-                                        <td className="p-3 text-xs font-mono text-gray-400">{flow.timestamp}</td>
-                                        <td className="p-3 font-mono text-gray-300">{flow.src_ip}:{flow.src_port}</td>
-                                        <td className="p-3 font-mono text-gray-300">{flow.dst_ip}:{flow.dst_port}</td>
-                                        <td className="p-3">
-                                            <span className="px-2 py-0.5 rounded text-xs font-bold bg-blue-500/20 text-blue-300">{flow.protocol}</span>
-                                        </td>
-                                        <td className="p-3 text-white">{flow.packet_count}</td>
-                                        <td className="p-3 text-white">{flow.byte_count}</td>
-                                        <td className="p-3">
-                                            <span className={`font-bold ${getProbColor(flow.threat_probability)}`}>
-                                                {flow.threat_probability.toFixed(3)}
-                                            </span>
-                                        </td>
-                                        <td className="p-3">
-                                            <span className={`font-bold ${getProbColor(flow.ddos_probability)}`}>
-                                                {flow.ddos_probability.toFixed(3)}
-                                            </span>
-                                        </td>
-                                        <td className="p-3 text-xs text-gray-400 max-w-[200px] truncate">{flow.detection_reason}</td>
-                                    </tr>
-                                ))
+                                flowsData.map((flow, i) => {
+                                    const pred  = flow.prediction || (flow.is_ddos ? 'DDoS' : 'Normal');
+                                    const conf  = flow.confidence  ?? flow.ddos_probability ?? 0;
+                                    const style = getPredictionStyle(pred);
+                                    return (
+                                        <tr
+                                            key={i}
+                                            onClick={() => setSelectedFlow(flow)}
+                                            className={`cursor-pointer transition-colors ${getRowBg(pred)}`}
+                                        >
+                                            <td className="p-3 text-xs font-mono text-gray-400">{flow.timestamp}</td>
+                                            <td className="p-3 font-mono text-gray-300">{flow.src_ip}:{flow.src_port}</td>
+                                            <td className="p-3 font-mono text-gray-300">{flow.dst_ip}:{flow.dst_port}</td>
+                                            <td className="p-3">
+                                                <span className="px-2 py-0.5 rounded text-xs font-bold bg-blue-500/20 text-blue-300">{flow.protocol}</span>
+                                            </td>
+                                            <td className="p-3 text-white">{flow.packet_count}</td>
+                                            <td className="p-3 text-white">{flow.byte_count}</td>
+                                            <td className="p-3">
+                                                <span className={`px-2 py-0.5 rounded-full text-xs font-bold border ${style.bg} ${style.text} ${style.border}`}>
+                                                    {pred}
+                                                </span>
+                                            </td>
+                                            <td className="p-3">
+                                                <span className={`font-bold font-mono ${style.text}`}>
+                                                    {(conf * 100).toFixed(1)}%
+                                                </span>
+                                            </td>
+                                            <td className="p-3">
+                                                <span className={`font-bold ${getProbColor(flow.threat_probability)}`}>
+                                                    {(flow.threat_probability ?? 0).toFixed(3)}
+                                                </span>
+                                            </td>
+                                            <td className="p-3 text-xs text-gray-400 max-w-[180px] truncate">{flow.detection_reason}</td>
+                                        </tr>
+                                    );
+                                })
                             )}
                         </tbody>
                     </table>
@@ -567,18 +724,156 @@ export default function Dashboard() {
    COMPONENTS
    =========================== */
 
-function StatusCard({ title, value, icon, color }) {
+function StatusCard({ title, value, icon, color, valueClassName = '', progress = null, statusDot = false }) {
     return (
         <div className="glass-panel glass-panel-hover p-6 flex items-center justify-between group cursor-default">
-            <div>
-                <h4 className="text-gray-400 text-xs font-bold uppercase tracking-wider mb-2">{title}</h4>
-                <p className={`text-3xl font-black ${color} drop-shadow-sm`}>{value}</p>
+            <div className="flex-1 pr-4">
+                <div className="flex items-center gap-2 mb-2">
+                    <h4 className="text-gray-400 text-xs font-bold uppercase tracking-wider">{title}</h4>
+                    {statusDot && <span className="w-2.5 h-2.5 rounded-full bg-green-400 animate-pulse"></span>}
+                </div>
+                <p className={`text-3xl font-black ${color} ${valueClassName} drop-shadow-sm`}>{value}</p>
+                {progress !== null && (
+                    <div className="mt-3 w-full h-2 bg-white/10 rounded-full overflow-hidden">
+                        <div
+                            className={`h-full rounded-full transition-all duration-500 ${getProgressBarColor(progress)}`}
+                            style={{ width: `${Math.min(Number(progress || 0) * 100, 100)}%` }}
+                        />
+                    </div>
+                )}
             </div>
-            <div className={`p-4 rounded-2xl bg-white/5 border border-white/5 group-hover:scale-110 transition-transform duration-300 ${color.replace('text-', 'text-opacity-80 ')}`}>
+            <div className={`p-4 rounded-2xl bg-white/5 border border-white/5 group-hover:scale-110 transition-transform duration-300 ${getIconColorClass(color)}`}>
                 {icon}
             </div>
         </div>
     );
+}
+
+function NetworkStateBanner({ networkStatus, threatType, threatScore, ddosRisk }) {
+    const formattedThreatType = formatThreatTypeLabel(threatType);
+    const bannerLabel = formattedThreatType || (networkStatus === 'DDOS' ? 'DDOS' : 'GENERIC THREAT');
+
+    if (networkStatus === 'DDOS') {
+        return (
+            <div className="w-full bg-red-500/20 border border-red-500/50 rounded-2xl p-6">
+                <div className="flex items-start gap-5">
+                    <div className="relative mt-1 flex h-14 w-14 items-center justify-center">
+                        <span className="absolute inline-flex h-14 w-14 rounded-full bg-red-500 opacity-60 animate-ping"></span>
+                        <span className="relative h-8 w-8 rounded-full bg-red-400 animate-pulse"></span>
+                    </div>
+                    <div className="flex-1">
+                        <p className="text-3xl font-black text-red-200">{bannerLabel} DETECTED</p>
+                        <p className="mt-1 text-red-100/90">Active attack in progress - immediate action required</p>
+                        <p className="mt-3 text-sm font-semibold text-red-200">Confidence: {(Number(threatScore || 0) * 100).toFixed(1)}%</p>
+                        <p className="mt-1 text-sm font-semibold text-red-200">DDoS Risk Score: {Number(ddosRisk || 0).toFixed(2)}</p>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    if (networkStatus === 'THREAT' && Number(threatScore || 0) >= 0.4 && Number(threatScore || 0) < 0.72) {
+        return (
+            <div className="w-full bg-amber-500/10 border border-amber-500/30 rounded-2xl p-6">
+                <div className="flex items-start gap-5">
+                    <div className="mt-1 h-14 w-14 rounded-full bg-amber-400 animate-bounce"></div>
+                    <div className="flex-1">
+                        <p className="text-3xl font-black text-amber-200">{bannerLabel} DETECTED</p>
+                        <p className="mt-1 text-amber-100/90">Early attack signature detected - monitoring closely</p>
+                        <p className="mt-3 text-sm font-semibold text-amber-200">Confidence: {(Number(threatScore || 0) * 100).toFixed(1)}%</p>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    if (networkStatus === 'DDOS') {
+        return (
+            <div className="w-full bg-red-500/20 border border-red-500/50 rounded-2xl p-6">
+                <div className="flex items-start gap-5">
+                    <div className="relative mt-1 flex h-14 w-14 items-center justify-center">
+                        <span className="absolute inline-flex h-14 w-14 rounded-full bg-red-500 opacity-60 animate-ping"></span>
+                        <span className="relative h-8 w-8 rounded-full bg-red-400 animate-pulse"></span>
+                    </div>
+                    <div className="flex-1">
+                        <p className="text-3xl font-black text-red-200">🚨 DDoS Attack Detected</p>
+                        <p className="mt-1 text-red-100/90">Active attack in progress — immediate action required</p>
+                        <p className="mt-3 text-sm font-semibold text-red-200">Confidence: {(Number(threatScore || 0) * 100).toFixed(1)}%</p>
+                        <p className="mt-1 text-sm font-semibold text-red-200">DDoS Risk Score: {Number(ddosRisk || 0).toFixed(2)}</p>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    if (networkStatus === 'THREAT' && Number(threatScore || 0) >= 0.4 && Number(threatScore || 0) < 0.72) {
+        return (
+            <div className="w-full bg-amber-500/10 border border-amber-500/30 rounded-2xl p-6">
+                <div className="flex items-start gap-5">
+                    <div className="mt-1 h-14 w-14 rounded-full bg-amber-400 animate-bounce"></div>
+                    <div className="flex-1">
+                        <p className="text-3xl font-black text-amber-200">⚠ DDoS Predicted</p>
+                        <p className="mt-1 text-amber-100/90">Early attack signature detected — monitoring closely</p>
+                        <p className="mt-3 text-sm font-semibold text-amber-200">Confidence: {(Number(threatScore || 0) * 100).toFixed(1)}%</p>
+                    </div>
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div className="w-full bg-green-500/10 border border-green-500/30 rounded-2xl p-6">
+            <div className="flex items-start gap-5">
+                <div className="mt-1 h-14 w-14 rounded-full bg-green-400 animate-pulse"></div>
+                <div className="flex-1">
+                    <p className="text-3xl font-black text-green-200">Network Normal</p>
+                    <p className="mt-1 text-green-100/80">All systems operating normally</p>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function ToastNotification({ type, message, onClose }) {
+    const tone = {
+        warning: 'bg-amber-500/95 border-amber-300/40 text-slate-950',
+        critical: 'bg-red-600/95 border-red-300/30 text-white',
+        success: 'bg-green-500/95 border-green-300/40 text-slate-950',
+    }[type] || 'bg-slate-800/95 border-white/10 text-white';
+
+    return (
+        <div className="fixed top-6 right-6 z-50 max-w-sm">
+            <div className={`flex items-start gap-3 rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur ${tone}`}>
+                <div className="flex-1">
+                    <p className="text-sm font-bold">{message}</p>
+                </div>
+                <button onClick={onClose} className="text-lg leading-none opacity-80 hover:opacity-100">
+                    ×
+                </button>
+            </div>
+        </div>
+    );
+}
+
+function formatThreatTypeLabel(threatType) {
+    const value = String(threatType || '').trim();
+    if (!value || value.toLowerCase() === 'none') return null;
+    return value.replace(/_/g, ' ').toUpperCase();
+}
+
+function getProgressBarColor(value) {
+    const numericValue = Number(value || 0);
+    if (numericValue > 0.72) return 'bg-red-500';
+    if (numericValue >= 0.4) return 'bg-amber-500';
+    return 'bg-green-500';
+}
+
+function getIconColorClass(color) {
+    if (String(color).includes('red')) return 'text-red-400';
+    if (String(color).includes('amber')) return 'text-amber-400';
+    if (String(color).includes('green')) return 'text-green-400';
+    if (String(color).includes('blue')) return 'text-blue-400';
+    return color;
 }
 
 function TimelineMarker({ icon, label, time, color, active, subtitle }) {
@@ -618,6 +913,14 @@ function FlowDetailModal({ flow, onClose }) {
         return 'bg-green-500';
     };
 
+    const pred  = flow.prediction || (flow.is_ddos ? 'DDoS' : 'Normal');
+    const conf  = flow.confidence  ?? flow.ddos_probability ?? 0;
+    const predStyle = {
+        DDoS:   { bg: 'bg-red-500/20 border-red-500/40',    text: 'text-red-300' },
+        Threat: { bg: 'bg-amber-500/20 border-amber-500/40', text: 'text-amber-300' },
+        Normal: { bg: 'bg-green-500/20 border-green-500/40', text: 'text-green-300' },
+    }[pred] || { bg: 'bg-green-500/20 border-green-500/40', text: 'text-green-300' };
+
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
             <div className="glass-panel p-8 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto border border-white/20 shadow-2xl" onClick={(e) => e.stopPropagation()}>
@@ -628,6 +931,18 @@ function FlowDetailModal({ flow, onClose }) {
                     <button onClick={onClose} className="p-2 hover:bg-white/10 rounded-xl transition-colors">
                         <X size={20} className="text-gray-400" />
                     </button>
+                </div>
+
+                {/* IDS Prediction Banner */}
+                <div className={`flex items-center justify-between rounded-xl px-5 py-3 mb-6 border ${predStyle.bg}`}>
+                    <div>
+                        <p className="text-xs text-gray-400 uppercase tracking-wider mb-0.5">IDS Verdict</p>
+                        <p className={`text-2xl font-black ${predStyle.text}`}>{pred}</p>
+                    </div>
+                    <div className="text-right">
+                        <p className="text-xs text-gray-400 uppercase tracking-wider mb-0.5">Confidence</p>
+                        <p className={`text-2xl font-black font-mono ${predStyle.text}`}>{(conf * 100).toFixed(1)}%</p>
+                    </div>
                 </div>
 
                 {/* Flow Identity */}
@@ -677,10 +992,10 @@ function FlowDetailModal({ flow, onClose }) {
 
                 {/* ML Probability Scores */}
                 <div className="mb-6">
-                    <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3">ML Probability</h4>
+                    <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider mb-3">Legacy ML Scores</h4>
                     <div className="space-y-4">
-                        <ProbabilityBar label="Threat Probability" value={flow.threat_probability} />
-                        <ProbabilityBar label="DDoS Probability" value={flow.ddos_probability} />
+                        <ProbabilityBar label="Threat Probability" value={flow.threat_probability ?? 0} />
+                        <ProbabilityBar label="DDoS Probability"   value={flow.ddos_probability ?? 0} />
                     </div>
                 </div>
 

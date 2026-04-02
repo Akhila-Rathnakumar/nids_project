@@ -9,7 +9,7 @@ import time
 import threading
 from collections import deque
 
-MAX_POINTS = 120  # 2 minutes of 1-second snapshots
+MAX_POINTS = 1800  # retain up to 30 minutes of timeline data
 
 _history = deque(maxlen=MAX_POINTS)
 _lock = threading.Lock()
@@ -19,6 +19,7 @@ _started = False
 def record_snapshot(engine_state: dict):
     """Append a timestamped snapshot of key ENGINE_STATE metrics."""
     snapshot = {
+        "recorded_at": time.time(),
         "ts": time.strftime("%H:%M:%S"),
         "packets": engine_state.get("total_packets", 0),
         "bytes": engine_state.get("total_bytes", 0),
@@ -36,7 +37,8 @@ def get_history(window_seconds: int = 60):
     Threat probability is returned as the raw value (0.0 - 1.0).
     """
     with _lock:
-        snapshots = list(_history)[-window_seconds:]
+        cutoff = time.time() - max(int(window_seconds), 1)
+        snapshots = [snapshot for snapshot in _history if snapshot.get("recorded_at", 0) >= cutoff]
 
     if not snapshots:
         return {"timestamps": [], "packets": [], "bytes": [], "threat_probability": []}
@@ -63,6 +65,11 @@ def get_history(window_seconds: int = 60):
         "bytes": bytes_,
         "threat_probability": threat,
     }
+
+
+def clear_history():
+    with _lock:
+        _history.clear()
 
 
 def start_recorder(engine_state_ref: dict):

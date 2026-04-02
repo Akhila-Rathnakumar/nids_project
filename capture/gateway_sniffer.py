@@ -8,7 +8,8 @@ from scapy.all import sniff, IP, TCP, UDP, ICMP, rdpcap, Ether, PcapReader
 from flow_engine.flow_builder import flow_key, update_flow, expire_flows, flows, flow_lock, FLOW_TIMEOUT
 from flow_engine.aggregator import reset_aggregates
 from utils.email_service import email_alerts
-from utils.detection_service import detection_service, THREAT_THRESHOLD, DDOS_THRESHOLD
+from utils.engine_history import clear_history, record_snapshot
+from utils.detection_service import detection_service, THREAT_THRESHOLD, PREDICTED_THRESHOLD
 import ipaddress
 
 
@@ -40,6 +41,7 @@ ENGINE_STATE = {
 }
 EVENT_LOG = deque(maxlen=50)
 PENDING_ALERTS = deque()
+ENGINE_RUN_ID = 0
 
 # NEW: Live Packet Inspector — stores last N flows with ML scores
 ACTIVE_FLOWS_DETAIL = deque(maxlen=50)
@@ -162,7 +164,7 @@ def _build_features(flow):
     packets = flow.get('packets', [])
     timestamps = flow.get('timestamps', [])
 
-    if not packets or not timestamps:
+    if len(packets) < 3 or len(timestamps) < 2:
         return None
 
     # Separate forward and backward packets
@@ -268,9 +270,15 @@ def _build_features(flow):
 
     return features
 
+def _next_engine_run_id():
+    global ENGINE_RUN_ID
+    ENGINE_RUN_ID += 1
+    return ENGINE_RUN_ID
+
+
 def reset_all_state():
     """Centralized state reset for both Live and Simulation modes"""
-    global current_state, last_alert_time, last_metrics_reset
+    global current_state, previous_state, last_alert_time, last_metrics_reset, last_state_log
     
     # Reset Metrics
     metrics["packets"] = 0
@@ -304,21 +312,35 @@ def reset_all_state():
     reset_aggregates()
     EVENT_LOG.clear()
     PENDING_ALERTS.clear()
+    ACTIVE_FLOWS_DETAIL.clear()
     
     INCIDENT_TIMELINE["start_time"] = None
     INCIDENT_TIMELINE["escalation_time"] = None
     INCIDENT_TIMELINE["recovery_time"] = None
     INCIDENT_TIMELINE["current_incident_type"] = None
+    INCIDENT_TIMELINE["history"].clear()
     
     current_state = "NORMAL"
+    previous_state = "NORMAL"
     last_alert_time = 0.0
     last_metrics_reset = time.time()
+    last_state_log = 0.0
     
     with engine_state_lock:
+        ENGINE_STATE["current_state"] = "NORMAL"
         ENGINE_STATE["threat_type"] = None
         ENGINE_STATE["threat_score"] = 0.0
         ENGINE_STATE["ddos_score"] = 0.0
-        
+        ENGINE_STATE["total_packets"] = 0
+        ENGINE_STATE["total_bytes"] = 0
+        ENGINE_STATE["active_flows"] = 0
+        ENGINE_STATE["protocol_distribution"] = {"TCP": 0, "UDP": 0, "ICMP": 0, "OTHER": 0}
+        ENGINE_STATE["top_sources"] = {}
+        ENGINE_STATE["target_ports"] = {}
+        ENGINE_STATE["packet_sizes"] = {"small": 0, "medium": 0, "large": 0}
+        ENGINE_STATE["last_update"] = time.time()
+    clear_history()
+    record_snapshot(ENGINE_STATE)
     update_engine_state()
 
 # Global Metrics
@@ -454,17 +476,47 @@ previous_state = "NORMAL"
 last_state_log = 0.0
 last_metrics_reset = time.time()
 last_alert_time = 0.0
-RESET_TIMEOUT = 10.0 # Seconds before returning to NORMAL
+RESET_TIMEOUT = 5.0 # Seconds before returning to NORMAL
 
-THREAT_THR, DDOS_THR = THREAT_THRESHOLD, DDOS_THRESHOLD
+THREAT_THR, PREDICTED_THR = THREAT_THRESHOLD, PREDICTED_THRESHOLD
+DDOS_THRESHOLD = PREDICTED_THRESHOLD # Confirming DDoS state at 0.75 probability
+DDOS_THR = DDOS_THRESHOLD  # Backward-compatible alias used by API/routes
 
-def update_system_state(threat_prob, ddos_prob, flow_context):
+THREAT_PROB_WINDOW = deque(maxlen=10)
+
+THREAT_STATE = "THREAT"
+PREDICTED_STATE = "DDOS_PREDICTED"
+DDOS_STATE = "DDOS_DETECTED"
+
+def _determine_state(avg_prob, threat_type):
+    """Return (state, display_threat_type) based on probability and threat type."""
+    if avg_prob < 0.50:
+        return "NORMAL", None
+    
+    is_ddos = threat_type in ["DDoS", "DoS", "DDoS Predicted", "DDoS Detected"] if threat_type else False
+    
+    if avg_prob < 0.75:
+        if is_ddos:
+            return PREDICTED_STATE, "DDoS Predicted"
+        else:
+            return THREAT_STATE, f"{threat_type} Detected" if threat_type and "Detected" not in threat_type else (threat_type or "Threat Detected")
+    else:  # avg_prob >= 0.75
+        if is_ddos:
+            return DDOS_STATE, "DDoS Detected"
+        else:
+            return THREAT_STATE, f"{threat_type} Detected" if threat_type and "Detected" not in threat_type else (threat_type or "Threat Detected")
+
+def update_system_state(threat_prob, ddos_prob, flow_context, threat_type=None):
     """
     STRICT ML-DRIVEN STATE MACHINE.
     State is a pure function of Specialist Model Probabilities.
     """
     global current_state, last_alert_time
     now = time.time()
+    
+    # We unify threat and ddos prob into a single moving average for the system state
+    THREAT_PROB_WINDOW.append(threat_prob)
+    avg_prob = sum(THREAT_PROB_WINDOW) / max(1, len(THREAT_PROB_WINDOW))
     
     dst_ip = flow_context.get("dst_ip", "Unknown")
     proto = flow_context.get("protocol", "TCP")
@@ -473,45 +525,42 @@ def update_system_state(threat_prob, ddos_prob, flow_context):
     # Identify Source for Logging
     source_prefix = "[LIVE]" if ENGINE_STATE.get("running") and not flows.get("is_sim") else "[SIMULATION]"
 
-    # 1. VERDICT: High Confidence DDoS
-    if ddos_prob >= DDOS_THR:
-        last_alert_time = now
-        if current_state != "DDOS":
-            print(f"🔥 {source_prefix} VERDICT: {current_state} -> DDOS (P={ddos_prob:.2f}, THR={DDOS_THR})")
-            INCIDENT_TIMELINE["escalation_time"] = time.strftime("%H:%M:%S")
-            INCIDENT_TIMELINE["current_incident_type"] = "DDOS"
-            current_state = "DDOS"
-            log_event(f"ML VERDICT: DDoS on {dst_ip}", proto, "CRITICAL", "ML_DDOS", dst_ip, 1.0, ddos_prob)
-            update_engine_state()
-            update_ip_reputation(src_ip, "ML_DDOS")
-            apply_simulated_mitigation(src_ip, "CRITICAL", "ML_DDOS")
-            
-            # TRIGGER EMAIL ALERT
-            email_alerts.send_alert("DDoS Attack Confirmed", "CRITICAL", src_ip, f"High-confidence DDoS detected targeting {dst_ip} via {proto}. Probability: {ddos_prob:.4f}")
-            
-        return "DDOS"
+    new_state, display_threat_type = _determine_state(avg_prob, threat_type)
 
-    # 2. VERDICT: General Threat Detected
-    if threat_prob >= THREAT_THR:
+    if new_state != current_state and new_state != "NORMAL":
         last_alert_time = now
-        if current_state == "NORMAL":
-            print(f"⚠️ {source_prefix} VERDICT: NORMAL -> THREAT (P={threat_prob:.2f}, THR={THREAT_THR})")
+        print(f"\u26a0\ufe0f {source_prefix} VERDICT: {current_state} -> {new_state} (Avg P={avg_prob:.2f})")
+        
+        # Track timeline based on state transitions
+        if new_state == DDOS_STATE:
+            INCIDENT_TIMELINE["escalation_time"] = time.strftime("%H:%M:%S")
+        elif current_state == "NORMAL":
             INCIDENT_TIMELINE["start_time"] = time.strftime("%H:%M:%S")
             INCIDENT_TIMELINE["recovery_time"] = None
-            INCIDENT_TIMELINE["current_incident_type"] = "THREAT"
-            current_state = "THREAT"
-            log_event(f"ML VERDICT: Threat on {dst_ip}", proto, "HIGH", "ML_THREAT", dst_ip, threat_prob, 0.0)
-            update_engine_state()
-            update_ip_reputation(src_ip, "ML_THREAT")
-            apply_simulated_mitigation(src_ip, "HIGH", "ML_THREAT")
             
-            # TRIGGER EMAIL ALERT
-            email_alerts.send_alert("Intrusion Threat Detected", "HIGH", src_ip, f"Specialist threat model identified a high-risk flow targeting {dst_ip}. Probability: {threat_prob:.4f}")
-            
-        return "THREAT"
+        INCIDENT_TIMELINE["current_incident_type"] = new_state
+        current_state = new_state
+        
+        # Determine severity and log
+        severity = "CRITICAL" if new_state == DDOS_STATE else "HIGH" if new_state == PREDICTED_STATE else "MEDIUM"
+        log_event(f"ML VERDICT: {display_threat_type} on {dst_ip}", proto, severity, f"ML_{new_state}", dst_ip, avg_prob, avg_prob)
+        
+        update_engine_state()
+        update_ip_reputation(src_ip, f"ML_{new_state}")
+        apply_simulated_mitigation(src_ip, severity, f"ML_{new_state}")
+        
+        # TRIGGER EMAIL ALERT
+        email_alerts.send_alert(f"{display_threat_type}", severity, src_ip, f"Intrusion detected targeting {dst_ip} via {proto}. Probability: {avg_prob:.4f}")
 
-    return current_state
+    if new_state == "NORMAL" and current_state != "NORMAL":
+        pass  # Heartbeat thread handles recovery organically
 
+    with engine_state_lock:
+        ENGINE_STATE["current_state"] = new_state
+        if display_threat_type:
+            ENGINE_STATE["threat_type"] = display_threat_type
+
+    return new_state
 def update_engine_state():
     global current_state, metrics, last_metrics_reset
     
@@ -537,6 +586,7 @@ def update_engine_state():
         ENGINE_STATE["target_ports"] = eng_top_port
         ENGINE_STATE["packet_sizes"] = eng_sizes
         ENGINE_STATE["last_update"] = time.time()
+        record_snapshot(ENGINE_STATE)
     
     # Heuristics used for Contextual Alerts (Not state changes)
     if active_count > 500:
@@ -589,9 +639,9 @@ def raise_alert(alert_type, dst_ip, protocol=None, src_ip=None):
     if severity in ["HIGH", "CRITICAL"]:
         log_event(f"Heuristic Alert: {alert_type} on {dst_ip}", protocol or "TCP", severity, alert_type, dst_ip)
 
-def normal_state_heartbeat():
+def normal_state_heartbeat(run_id):
     global current_state, previous_state
-    while not stop_sniffing.is_set():
+    while run_id == ENGINE_RUN_ID and not stop_sniffing.is_set():
         # Auto-Reset Logic (Recovery)
         if current_state != "NORMAL" and (time.time() - last_alert_time > RESET_TIMEOUT):
             print("✅ Auto-resetting state to NORMAL")
@@ -718,6 +768,51 @@ def packet_handler(packet):
 
 def perform_ml_inference(flow):
     """Runs ML models and drives the system state machine."""
+    src_ip = flow.get('src_ip', '')
+    dst_ip = flow.get('dst_ip', '')
+    dst_port = flow.get('dst_port', 0)
+    src_port = flow.get('src_port', 0)
+    pkt_cnt = flow.get('packet_count', 0)
+    duration = flow.get('duration', 0)
+
+    # Whitelist: common benign CDN IPs and ports (adjust based on your network)
+    # This prevents false positives on normal HTTPS traffic
+    benign_domains = ['172.217.', '74.208.', '52.85.', '54.192.', '23.63.', '34.209.']
+    if any(domain in dst_ip for domain in benign_domains) and dst_port in [443, 80]:
+        # This is likely benign CDN/cloud traffic
+        return 0.0, 0.0, "Whitelisted CDN traffic", {
+            "prediction": "Normal", "confidence": 1.0, "features": {}
+        }
+    
+    # Also whitelist local network traffic (adjust subnet as needed)
+    if src_ip.startswith('192.168.') and dst_ip.startswith('192.168.'):
+        # Internal traffic - likely benign
+        return 0.0, 0.0, "Internal network traffic", {
+            "prediction": "Normal", "confidence": 1.0, "features": {}
+        }
+
+    if dst_ip in ['255.255.255.255', '0.0.0.0'] or \
+       dst_ip.startswith('224.') or dst_ip.startswith('239.'):
+        return 0.0, 0.0, "Filtered: broadcast", {
+            "prediction": "Normal",
+            "confidence": 0.0,
+            "features": {},
+        }
+
+    if pkt_cnt < 3:
+        return 0.0, 0.0, "Filtered: too few packets", {
+            "prediction": "Normal",
+            "confidence": 0.0,
+            "features": {},
+        }
+
+    if duration is not None and duration < 0.0001:
+        return 0.0, 0.0, "Filtered: zero duration", {
+            "prediction": "Normal",
+            "confidence": 0.0,
+            "features": {},
+        }
+
     flow['fan_in'] = len(fan_in_tracker.get(flow['dst_ip'], set()))
     flow['fan_out'] = len(fan_out_tracker.get(flow['src_ip'], set()))
 
@@ -747,13 +842,14 @@ def perform_ml_inference(flow):
 
     try:
         duration = max(flow.get("duration", time.time() - flow.get("start_time", time.time())), 0.001)
-        display_prediction = {
+        display_prediction = threat_type or {
             "NORMAL": "Normal",
             "THREAT": "Threat",
-            "DDOS": "DDoS",
+            "DDOS_DETECTED": "DDoS Detected",
+            "DDOS_PREDICTED": "DDoS Predicted",
         }.get(predicted_state, "Normal")
 
-        if predicted_state == "DDOS":
+        if predicted_state.startswith("DDOS"):
             detection_reason = f"{threat_type or 'DDoS Likely'} ({confidence:.2%})"
         elif predicted_state == "THREAT":
             detection_reason = f"{threat_type or 'Threat Detected'} ({confidence:.2%})"
@@ -775,14 +871,14 @@ def perform_ml_inference(flow):
             "ddos_probability":   round(float(ddos_score), 4),
             "prediction":         display_prediction,
             "confidence":         confidence,
-            "is_ddos":            predicted_state == "DDOS" or ddos_score >= DDOS_THRESHOLD,
+            "is_ddos":            predicted_state.startswith("DDOS") or ddos_score >= DDOS_THRESHOLD,
             "ddos_label":         display_prediction,
             "detection_reason":   detection_reason or "Normal traffic",
             "timestamp":          time.strftime("%H:%M:%S"),
         })
 
         # Record to suspicious IP tracker
-        if predicted_state in ["THREAT", "DDOS"]:
+        if predicted_state in ["THREAT", "DDOS_PREDICTED", "DDOS_DETECTED"]:
             try:
                 from app import ip_tracker, explainer
                 shap_result = explainer.explain(feature_dict)
@@ -802,7 +898,7 @@ def perform_ml_inference(flow):
     except Exception as detail_e:
         print(f"[Sniffer] Error appending to Active Flows: {detail_e}")
 
-    update_system_state(threat_score, ddos_score, flow)
+    update_system_state(threat_score, ddos_score, flow, threat_type)
 
     with engine_state_lock:
         previous_threat = float(ENGINE_STATE.get('threat_score', 0.0))
@@ -868,9 +964,9 @@ def handle_expired_flow(flow):
         print(f"⚠️ {current_state} ONGOING → dst={flow['dst_ip']}")
         last_state_log = now
 
-def periodic_expirer():
+def periodic_expirer(run_id):
     """Background thread to handle finished flows and inspect active ones (In-Flight Inference)."""
-    while not stop_sniffing.is_set():
+    while run_id == ENGINE_RUN_ID and not stop_sniffing.is_set():
         # 1. Process finished (expired) flows
         expire_flows()
         expired = _expire_detailed_flows()
@@ -911,6 +1007,7 @@ def start_sniffing(interface):
     """
     print(f"🟢 Gateway capture starting on interface: {interface}")
     try:
+        run_id = _next_engine_run_id()
         ENGINE_STATE['running'] = True
         stop_sniffing.clear()
         
@@ -918,8 +1015,8 @@ def start_sniffing(interface):
         reset_all_state()
         
         # Start Background Support Threads
-        threading.Thread(target=periodic_expirer, daemon=True).start()
-        threading.Thread(target=normal_state_heartbeat, daemon=True).start()
+        threading.Thread(target=periodic_expirer, args=(run_id,), daemon=True).start()
+        threading.Thread(target=normal_state_heartbeat, args=(run_id,), daemon=True).start()
 
         # Interface Resolution Logic (Scapy Windows Compatibility)
         from scapy.all import IFACES, conf
@@ -933,7 +1030,7 @@ def start_sniffing(interface):
 
         print(f"📡 Entering sniff loop. stop_sniffing set? {stop_sniffing.is_set()}")
         
-        while not stop_sniffing.is_set():
+        while run_id == ENGINE_RUN_ID and not stop_sniffing.is_set():
             try:
                 # Use a slightly longer timeout to reduce CPU churn
                 sniff(
@@ -963,6 +1060,7 @@ def replay_pcap(pcap_file):
     Demo-Optimized: Supports looping and speed control.
     """
     global current_state
+    run_id = _next_engine_run_id()
     ENGINE_STATE['running'] = True
     ENGINE_STATE['data_source'] = "SIMULATION"
     stop_sniffing.clear()
@@ -971,12 +1069,12 @@ def replay_pcap(pcap_file):
     reset_all_state()
 
     # Start Background Support Threads (CRITICAL FOR IN-FLIGHT ML & EXPIRATION)
-    threading.Thread(target=periodic_expirer, daemon=True).start()
-    threading.Thread(target=normal_state_heartbeat, daemon=True).start()
+    threading.Thread(target=periodic_expirer, args=(run_id,), daemon=True).start()
+    threading.Thread(target=normal_state_heartbeat, args=(run_id,), daemon=True).start()
 
     print(f"🟣 Simulation Started: {pcap_file} (Speed: {SIM_SPEED}x, Loop: {SIM_LOOP})", flush=True)
     try:
-        while not stop_sniffing.is_set():
+        while run_id == ENGINE_RUN_ID and not stop_sniffing.is_set():
             reader = PcapReader(pcap_file)
             last_ts = None
             count = 0

@@ -17,11 +17,11 @@ from flask_cors import CORS
 from capture.gateway_sniffer import start_sniffing, replay_pcap, stop_sniffing as signal_stop_sniffing
 from capture.gateway_sniffer import ACTIVE_FLOWS_DETAIL, INCIDENT_TIMELINE, ENGINE_STATE
 from models.db import Database
+from utils.detection_service import detection_service
 from utils.email_service import EmailService
 from utils.traffic_monitor import TrafficMonitor
-from utils.engine_history import start_recorder, get_history
+from utils.engine_history import MAX_POINTS, start_recorder, get_history
 from utils.ip_tracker import SuspiciousIPTracker
-from utils.explainer import explainer
 
 load_dotenv()
 
@@ -32,6 +32,9 @@ app = Flask(__name__)
 val = os.environ.get('SECRET_KEY', 'nids-secret-key-2026')
 app.secret_key = val
 app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=30)  # for remember me
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SECURE'] = False
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 # CORS: must use explicit origins (not '*') when supports_credentials=True
 CORS(app, supports_credentials=True, origins=[
     "http://localhost:5173",
@@ -56,6 +59,7 @@ db = Database(
 email_service = EmailService(db)
 traffic_monitor = TrafficMonitor(db)
 ip_tracker = SuspiciousIPTracker(db)
+explainer = detection_service
 
 # Inject db into the global email_alerts singleton used by the sniffer.
 # This enables sniffer-triggered alerts to look up admin emails from the DB
@@ -94,8 +98,8 @@ def safe_start_monitor(mode, interface, pcap_file):
     global monitor_thread
     if monitor_thread and monitor_thread.is_alive():
         print("⚠️ Monitor already running. Force-stopping before restart...")
-        safe_stop_monitor()
 
+    safe_stop_monitor()
     traffic_monitor.monitoring = True
     stats_thread = threading.Thread(target=traffic_monitor._collect_stats, daemon=True)
     stats_thread.start()
@@ -230,6 +234,19 @@ def admin_me():
         return jsonify({'success': False, 'error': 'Not authenticated'}), 401
     return jsonify({'success': True, 'user': _serialize_user(user)})
 
+@app.route('/api/admin/session/refresh', methods=['POST'])
+@login_required
+def refresh_session():
+    """Refresh the session to prevent timeout."""
+    session.permanent = True
+    session.modified = True
+    user = get_current_user()
+    return jsonify({
+        'success': True,
+        'message': 'Session refreshed',
+        'user': _serialize_user(user)
+    })
+
 # ---- PROFILE ----
 
 @app.route('/api/admin/profile', methods=['GET', 'POST'])
@@ -358,7 +375,7 @@ def api_dashboard_stats():
             'success': True,
             'data': {
                 'network_status': network_status,
-                'threat_type': ENGINE_STATE.get('threat_type') or 'None',
+                'threat_type': ENGINE_STATE.get('threat_type'),
                 'active_flows': active_flows,
                 'threat_score': threat_score,
                 'ddos_risk': ddos_risk,
@@ -383,7 +400,7 @@ def api_dashboard_traffic():
     """Rolling time-series from in-memory ring buffer."""
     try:
         seconds = int(request.args.get('minutes', 30)) * 60
-        window = min(seconds, 120)
+        window = max(1, min(seconds, MAX_POINTS))
         data = get_history(window_seconds=window)
         return jsonify({'success': True, 'data': data})
     except Exception as e:
@@ -598,7 +615,7 @@ def api_unblock_ip(ip_address):
 
 @app.route('/api/explain', methods=['POST'])
 def api_explain():
-    """Explain a prediction using SHAP."""
+    """Explain a prediction using the loaded detection model."""
     try:
         data = request.get_json() or {}
         features = data.get('features', {})

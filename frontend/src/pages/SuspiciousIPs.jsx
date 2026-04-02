@@ -480,6 +480,7 @@ function WatchlistSidePanel({ ipAddress, detail, loading, busyIp, onClose, onBlo
   const threatTypes = parseAttackTypes(ipInfo?.attack_types);
   const latestAlert = history[0] || null;
   const explanationBullets = getThreatSummaryBullets(latestAlert?.shap_summary, threatTypes);
+  const panelCardClass = 'rounded-2xl border border-white/10 bg-slate-900/85 p-5 shadow-lg shadow-black/20';
 
   useEffect(() => {
     if (!ipAddress) return;
@@ -509,8 +510,8 @@ function WatchlistSidePanel({ ipAddress, detail, loading, busyIp, onClose, onBlo
 
   return (
     <div className="fixed inset-0 z-50 pointer-events-none">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm pointer-events-auto" onClick={onClose} />
-      <aside className="absolute right-0 top-0 h-full w-full max-w-2xl glass-panel border-l border-white/10 p-6 overflow-y-auto pointer-events-auto">
+      <div className="absolute inset-0 bg-black/80 backdrop-blur-sm pointer-events-auto" onClick={onClose} />
+      <aside className="absolute right-0 top-0 h-full w-full max-w-2xl bg-slate-950/96 border-l border-white/10 p-6 overflow-y-auto pointer-events-auto text-white shadow-2xl shadow-black/50 backdrop-blur-xl">
         <div className="flex items-start justify-between gap-4 mb-6">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-cyan-300">IP Detail View</p>
@@ -542,7 +543,7 @@ function WatchlistSidePanel({ ipAddress, detail, loading, busyIp, onClose, onBlo
               <OverviewCard label="Highest Threat Score">{Number(ipInfo?.max_threat_score || 0).toFixed(2)}</OverviewCard>
             </div>
 
-            <div className="glass-panel p-5 mb-6">
+            <div className={`${panelCardClass} mb-6`}>
               <div className="flex items-center justify-between gap-3 mb-4">
                 <div>
                   <h3 className="text-lg font-bold text-white">AI Explanation for Latest Alert</h3>
@@ -570,7 +571,7 @@ function WatchlistSidePanel({ ipAddress, detail, loading, busyIp, onClose, onBlo
               </div>
             </div>
 
-            <div className="glass-panel p-5 mb-6">
+            <div className={`${panelCardClass} mb-6`}>
               <h3 className="text-lg font-bold text-white mb-4">Activity Timeline</h3>
               <div className="space-y-3 max-h-[240px] overflow-y-auto custom-scrollbar pr-1">
                 {history.length === 0 ? (
@@ -595,7 +596,7 @@ function WatchlistSidePanel({ ipAddress, detail, loading, busyIp, onClose, onBlo
               </div>
             </div>
 
-            <div className="glass-panel p-5 mb-6">
+            <div className={`${panelCardClass} mb-6`}>
               <h3 className="text-lg font-bold text-white mb-4">Threat Trend</h3>
               <div className="h-56">
                 <Line
@@ -623,7 +624,7 @@ function WatchlistSidePanel({ ipAddress, detail, loading, busyIp, onClose, onBlo
               </div>
             </div>
 
-            <div className="glass-panel p-5 mb-6">
+            <div className={`${panelCardClass} mb-6`}>
               <h3 className="text-lg font-bold text-white mb-4">Threat Labels</h3>
               <div className="flex flex-wrap gap-2">
                 {threatTypes.length === 0 ? (
@@ -641,7 +642,7 @@ function WatchlistSidePanel({ ipAddress, detail, loading, busyIp, onClose, onBlo
               </div>
             </div>
 
-            <div className="glass-panel p-5">
+            <div className={panelCardClass}>
               <div className="flex items-center gap-2 mb-4">
                 <StickyNote size={16} className="text-cyan-300" />
                 <h3 className="text-lg font-bold text-white">Add Notes</h3>

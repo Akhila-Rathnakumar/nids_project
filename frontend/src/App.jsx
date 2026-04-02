@@ -1,4 +1,6 @@
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { useEffect } from 'react';
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
+import axios from 'axios';
 import Layout from './Layout';
 import Dashboard from './pages/Dashboard';
 import Home from './pages/Home';
@@ -10,9 +12,56 @@ import AdminDashboard from './pages/admin/AdminDashboard';
 import AdminAlerts from './pages/admin/AdminAlerts';
 import AdminSettings from './pages/admin/AdminSettings';
 
+axios.defaults.withCredentials = true;
+
+function SessionHeartbeat() {
+  const location = useLocation();
+  const isProtectedRoute = location.pathname.startsWith('/app');
+
+  useEffect(() => {
+    if (!isProtectedRoute) {
+      return undefined;
+    }
+
+    let isMounted = true;
+
+    const refreshSession = async () => {
+      try {
+        const res = await axios.post('/api/admin/session/refresh');
+        if (!isMounted || !res?.data?.success) {
+          return;
+        }
+
+        localStorage.setItem('session_active', 'true');
+        if (res.data.user) {
+          sessionStorage.setItem('user', JSON.stringify(res.data.user));
+        }
+      } catch {
+        if (!isMounted) {
+          return;
+        }
+        localStorage.removeItem('session_active');
+        sessionStorage.removeItem('user');
+        console.log('Session refresh failed');
+      }
+    };
+
+    refreshSession();
+    const heartbeat = setInterval(refreshSession, 5 * 60 * 1000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(heartbeat);
+    };
+  }, [isProtectedRoute]);
+
+  return null;
+}
+
 function App() {
   return (
     <Router>
+      <SessionHeartbeat />
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/login" element={<Login />} />

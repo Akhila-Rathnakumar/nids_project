@@ -1,12 +1,9 @@
 import math
-import os
-
-import joblib
 import numpy as np
 import pandas as pd
 
 
-DEFAULT_FEATURE_ORDER = [
+REQUIRED_FEATURES = [
     "Flow Duration",
     "Total Fwd Packets",
     "Total Backward Packets",
@@ -35,19 +32,6 @@ DEFAULT_FEATURE_ORDER = [
     "Init_Win_bytes_backward",
     "min_seg_size_forward",
 ]
-
-
-def _load_feature_order():
-    feature_path = "models/features.pkl"
-    if os.path.exists(feature_path):
-        try:
-            return list(joblib.load(feature_path))
-        except Exception:
-            return DEFAULT_FEATURE_ORDER
-    return DEFAULT_FEATURE_ORDER
-
-
-REQUIRED_FEATURES = _load_feature_order()
 FEATURES = REQUIRED_FEATURES
 
 

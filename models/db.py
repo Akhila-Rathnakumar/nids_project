@@ -218,6 +218,11 @@ class Database:
         params.append(limit)
         return self.fetch_all(query, tuple(params))
 
+    def get_distinct_alert_types(self):
+        """Return all unique alert_type values from the alerts table."""
+        rows = self.fetch_all("SELECT DISTINCT alert_type FROM alerts WHERE alert_type IS NOT NULL ORDER BY alert_type")
+        return [r["alert_type"] for r in rows if r.get("alert_type")]
+
     # --- TRAFFIC STATS ---
     def save_traffic_stats(self, active_flows, total_packets, total_bytes,
                            threat_prob, ddos_prob, network_status, protocol_dist,

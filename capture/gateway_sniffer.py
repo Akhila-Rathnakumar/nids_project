@@ -495,16 +495,23 @@ def _determine_state(avg_prob, threat_type):
     
     is_ddos = threat_type in ["DDoS", "DoS", "DDoS Predicted", "DDoS Detected"] if threat_type else False
     
+    # Skip "Normal" / "Benign" threat_type labels — never display "Normal Detected"
+    is_benign_label = threat_type and threat_type.strip().lower() in ("normal", "benign")
+    
     if avg_prob < 0.75:
         if is_ddos:
             return PREDICTED_STATE, "DDoS Predicted"
         else:
-            return THREAT_STATE, f"{threat_type} Detected" if threat_type and "Detected" not in threat_type else (threat_type or "Threat Detected")
+            if is_benign_label or not threat_type:
+                return THREAT_STATE, "Threat Detected"
+            return THREAT_STATE, f"{threat_type} Detected" if "Detected" not in threat_type else threat_type
     else:  # avg_prob >= 0.75
         if is_ddos:
             return DDOS_STATE, "DDoS Detected"
         else:
-            return THREAT_STATE, f"{threat_type} Detected" if threat_type and "Detected" not in threat_type else (threat_type or "Threat Detected")
+            if is_benign_label or not threat_type:
+                return THREAT_STATE, "Threat Detected"
+            return THREAT_STATE, f"{threat_type} Detected" if "Detected" not in threat_type else threat_type
 
 def update_system_state(threat_prob, ddos_prob, flow_context, threat_type=None):
     """
@@ -532,11 +539,15 @@ def update_system_state(threat_prob, ddos_prob, flow_context, threat_type=None):
         print(f"\u26a0\ufe0f {source_prefix} VERDICT: {current_state} -> {new_state} (Avg P={avg_prob:.2f})")
         
         # Track timeline based on state transitions
-        if new_state == DDOS_STATE:
-            INCIDENT_TIMELINE["escalation_time"] = time.strftime("%H:%M:%S")
-        elif current_state == "NORMAL":
+        if current_state == "NORMAL":
+            # First transition away from NORMAL — start a new incident
             INCIDENT_TIMELINE["start_time"] = time.strftime("%H:%M:%S")
+            INCIDENT_TIMELINE["escalation_time"] = None
             INCIDENT_TIMELINE["recovery_time"] = None
+        
+        # Escalation: THREAT or DDOS_PREDICTED → DDOS_DETECTED
+        if new_state == DDOS_STATE and current_state in (THREAT_STATE, PREDICTED_STATE):
+            INCIDENT_TIMELINE["escalation_time"] = time.strftime("%H:%M:%S")
             
         INCIDENT_TIMELINE["current_incident_type"] = new_state
         current_state = new_state

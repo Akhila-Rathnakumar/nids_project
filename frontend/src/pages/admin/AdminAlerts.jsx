@@ -2,12 +2,12 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Search, X, Filter } from 'lucide-react';
 
-const ALERT_TYPES = ['ALL', 'SYN', 'UDP', 'ICMP', 'HTTP_FLOOD', 'PORTSCAN', 'BRUTEFORCE', 'ML_THREAT', 'VOLUMETRIC', 'MULTI_VECTOR', 'DDOS', 'THREAT'];
 const SEVERITIES = ['ALL', 'CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
 
 export default function AdminAlerts() {
     const [alerts, setAlerts] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [alertTypes, setAlertTypes] = useState(['ALL']);
 
     // Filter state
     const [filterType, setFilterType] = useState('ALL');
@@ -16,8 +16,24 @@ export default function AdminAlerts() {
     const [appliedIp, setAppliedIp] = useState('');
 
     useEffect(() => {
+        fetchAlertTypes();
+    }, []);
+
+    useEffect(() => {
         fetchAlerts();
     }, [filterType, filterSeverity, appliedIp]);
+
+    const fetchAlertTypes = async () => {
+        try {
+            const res = await axios.get('/api/admin/alert-types');
+            if (res.data.success && res.data.data.length > 0) {
+                setAlertTypes(['ALL', ...res.data.data]);
+            }
+        } catch {
+            // Fallback to common types if API fails
+            setAlertTypes(['ALL', 'ML_THREAT', 'ML_DDOS_DETECTED', 'ML_DDOS_PREDICTED', 'ML_THREAT']);
+        }
+    };
 
     const fetchAlerts = async () => {
         setLoading(true);
@@ -97,7 +113,7 @@ export default function AdminAlerts() {
                             onChange={(e) => setFilterType(e.target.value)}
                             className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/30 transition-all appearance-none cursor-pointer"
                         >
-                            {ALERT_TYPES.map(t => (
+                            {alertTypes.map(t => (
                                 <option key={t} value={t} className="bg-gray-800">{t}</option>
                             ))}
                         </select>

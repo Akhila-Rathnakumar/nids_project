@@ -401,16 +401,17 @@ export default function Dashboard() {
                         time={timeline.escalation_time}
                         color="amber"
                         active={!!timeline.escalation_time}
-                        subtitle={timeline.incident_type === 'DDOS' ? 'DDoS Confirmed' : null}
+                        subtitle={timeline.incident_type === 'DDOS' || timeline.incident_type === 'DDOS_DETECTED' ? 'DDoS Confirmed' : null}
                     />
 
                     {/* Recovery Time */}
                     <TimelineMarker
                         icon={<CheckCircle size={18} />}
                         label="Recovery"
-                        time={timeline.recovery_time}
+                        time={hasActiveIncident ? 'Ongoing' : timeline.recovery_time}
                         color="cyan"
                         active={!!timeline.recovery_time}
+                        subtitle={hasActiveIncident ? 'Awaiting resolution' : null}
                     />
                 </div>
 
@@ -418,17 +419,30 @@ export default function Dashboard() {
                 {timeline.history && timeline.history.length > 0 && (
                     <div className="mt-6 pt-4 border-t border-white/10">
                         <p className="text-xs text-gray-500 uppercase tracking-wider mb-3">Recent Incidents</p>
-                        <div className="flex gap-3 overflow-x-auto custom-scrollbar pb-2">
-                            {timeline.history.map((inc, i) => (
-                                <div key={i} className="flex-shrink-0 bg-white/5 rounded-xl px-4 py-2 border border-white/10 text-xs">
-                                    <span className="text-green-400">{inc.start_time}</span>
-                                    {inc.escalation_time && <span className="text-amber-400 mx-2">→ {inc.escalation_time}</span>}
-                                    <span className="text-cyan-400 mx-2">→ {inc.recovery_time}</span>
-                                    <span className={`ml-2 px-2 py-0.5 rounded-full font-bold ${inc.incident_type === 'DDOS' ? 'bg-red-500/20 text-red-300' : 'bg-amber-500/20 text-amber-300'}`}>
-                                        {inc.incident_type}
-                                    </span>
-                                </div>
-                            ))}
+                        <div className="space-y-2">
+                            {timeline.history.map((inc, i) => {
+                                const duration = calcDuration(inc.start_time, inc.recovery_time);
+                                const incidentLabel = inc.incident_type === 'DDOS_DETECTED' ? 'DDoS Attack'
+                                    : inc.incident_type === 'DDOS_PREDICTED' ? 'DDoS Predicted'
+                                    : inc.incident_type === 'THREAT' ? 'Threat'
+                                    : inc.incident_type || 'Unknown';
+                                return (
+                                    <div key={i} className="flex items-center gap-3 bg-white/5 rounded-xl px-4 py-3 border border-white/10">
+                                        <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
+                                            inc.incident_type === 'DDOS_DETECTED' ? 'bg-red-500/20 text-red-300' :
+                                            inc.incident_type === 'DDOS_PREDICTED' ? 'bg-amber-500/20 text-amber-300' :
+                                            'bg-orange-500/20 text-orange-300'
+                                        }`}>{incidentLabel}</span>
+                                        <span className="text-xs text-gray-400 font-mono">
+                                            {inc.start_time} → {inc.recovery_time || '?'}
+                                        </span>
+                                        {duration && <span className="text-xs text-cyan-400 font-semibold">({duration})</span>}
+                                        {inc.escalation_time && (
+                                            <span className="text-xs text-amber-400/60">esc. {inc.escalation_time}</span>
+                                        )}
+                                    </div>
+                                );
+                            })}
                         </div>
                     </div>
                 )}
@@ -769,19 +783,31 @@ function ToastNotification({ type, message, onClose }) {
     );
 }
 
+function calcDuration(startTime, endTime) {
+    if (!startTime || !endTime) return null;
+    try {
+        const toSec = (t) => { const p = t.split(':').map(Number); return p[0] * 3600 + p[1] * 60 + p[2]; };
+        let diff = toSec(endTime) - toSec(startTime);
+        if (diff < 0) diff += 86400;
+        if (diff < 60) return `${diff}s`;
+        const m = Math.floor(diff / 60);
+        const s = diff % 60;
+        return s > 0 ? `${m}m ${s}s` : `${m}m`;
+    } catch { return null; }
+}
+
 function formatThreatTypeLabel(threatType) {
     const value = String(threatType || '').trim();
     if (!value || value.toLowerCase() === 'none') return null;
     const simplified = value.toLowerCase().replace(/[_\s-]+/g, '');
     if (simplified === 'ddospredicted') return 'DDoS Predicted';
-    if (simplified === 'ddos_detected' || simplified === 'ddosdetected' || simplified === 'ddos') return 'DDoS Detected';
-    if (simplified === 'ddos_predicted' || simplified === 'ddospredicted') return 'DDoS Predicted';
-    if (simplified.includes('portscan')) return 'PortScan Detected';
+    if (simplified === 'ddosdetected' || simplified === 'ddos') return 'DDoS Detected';
+    if (simplified.includes('portscan')) return 'PortScan';
     if (simplified.includes('bruteforce') || simplified.includes('ftppatator') || simplified.includes('sshpatator')) {
-        return 'BruteForce Detected';
+        return 'BruteForce';
     }
-    if (simplified.includes('bot')) return 'Botnet Detected';
-    if (simplified === 'benign' || simplified === 'normal') return 'Normal';
+    if (simplified.includes('bot')) return 'Botnet';
+    if (simplified === 'benign' || simplified === 'normal') return null;
     if (simplified === 'threat' || simplified === 'mlthreat') return 'Threat Detected';
     return value.replace(/_/g, ' ');
 }

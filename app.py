@@ -536,6 +536,17 @@ def api_admin_alerts_list():
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
+
+@app.route('/api/admin/alert-types')
+@login_required
+def api_admin_alert_types():
+    """Return distinct alert_type values from the alerts table for dynamic filter dropdowns."""
+    try:
+        types = db.get_distinct_alert_types()
+        return jsonify({'success': True, 'data': types})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 500
+
 @app.route('/api/admin/monitor/status')
 @login_required
 def api_monitor_status():

@@ -1,528 +1,236 @@
-# 🛡️ Network Intrusion Detection System (NIDS)
+# 🛡️ IntrusionX — AI-Powered Network Intrusion Detection System
 
-A full-stack **Network Intrusion Detection System** that monitors live network traffic and/or replays PCAP files to detect threats and DDoS attacks in real-time using Machine Learning.
+IntrusionX is a full-stack, real-time Network Intrusion Detection System (NIDS) that uses machine learning to detect and classify network threats including DDoS attacks, port scans, and brute-force intrusions. It captures live network traffic or replays PCAP files, runs a two-stage XGBoost ML pipeline for threat classification, and presents results through a rich, real-time dashboard with incident timelines, SHAP-based explainability, and automated email alerts.
 
----
-
-## 📋 Table of Contents
-
-1. [Project Overview](#-project-overview)
-2. [System Architecture](#-system-architecture)
-3. [Prerequisites](#-prerequisites)
-4. [Installation Guide](#-installation-guide)
-   - [Step 1 — Clone / Download the Project](#step-1--clone--download-the-project)
-   - [Step 2 — Python Backend Setup](#step-2--python-backend-setup)
-   - [Step 3 — MySQL Database Setup](#step-3--mysql-database-setup)
-   - [Step 4 — Configure Environment Variables](#step-4--configure-environment-variables)
-   - [Step 5 — Frontend Setup](#step-5--frontend-setup)
-5. [Running the Project](#-running-the-project)
-6. [Default Login Credentials](#-default-login-credentials)
-7. [Operating Modes](#-operating-modes)
-8. [Project Structure](#-project-structure)
-9. [API Endpoints Reference](#-api-endpoints-reference)
-10. [Troubleshooting](#-troubleshooting)
+Built with a Python Flask backend for packet processing and ML inference, a React frontend for real-time visualization, and MySQL for persistent storage, IntrusionX provides a complete monitoring solution from packet capture to actionable threat intelligence.
 
 ---
 
-## 🔍 Project Overview
+## ✨ Features
 
-| Component | Technology |
+- **Two-Stage ML Detection** — Binary XGBoost gate (Normal vs. Attack) followed by a 4-class threat classifier (Normal, DDoS, PortScan, BruteForce)
+- **4-State Detection Engine** — System transitions between `NORMAL`, `THREAT`, `DDOS_PREDICTED`, and `DDOS_DETECTED` based on model probabilities with moving-average smoothing
+- **Live Packet Capture** — Real-time network monitoring via Scapy with configurable interface selection
+- **PCAP Simulation Mode** — Replay recorded network captures with adjustable speed and optional looping
+- **Real-Time Dashboard** — Traffic charts, protocol distribution, threat probability timeline, top sources, target ports, packet size distribution, and more
+- **Incident Timeline** — Visual lifecycle tracking: Start → Escalation → Recovery with duration calculation
+- **Live Packet Inspector** — Flow-level table with per-flow ML predictions, confidence scores, and click-to-inspect detail modals
+- **AI Explainability (XAI)** — SHAP TreeExplainer integration showing which features contributed to each threat classification
+- **Suspicious IP Tracking** — Per-IP risk scoring (LOW → MEDIUM → HIGH → CRITICAL) with alert history and simulated blocking
+- **Simulated Mitigation** — Automatic BLACKHOLE/BLOCK/THROTTLE actions based on threat severity
+- **Email Alerts** — SMTP-based notifications with cooldown mechanism and admin recipient lookup
+- **Heuristic Detectors** — Rate-based SYN Flood, UDP Flood, ICMP Flood, HTTP Flood, Port Scan, and Brute-Force detection as supplementary signals
+- **In-Flight Inference** — ML analysis of active, long-lived flows before they expire
+- **Session Authentication** — Secure admin login with profile management and session heartbeat
+
+---
+
+## 🛠️ Tech Stack
+
+| Layer | Technology |
 |---|---|
-| **Backend** | Python 3.10+, Flask, Scapy |
-| **Frontend** | React 19, Vite, Tailwind CSS, Chart.js |
-| **Database** | MySQL 8.x |
-| **ML Models** | scikit-learn (Random Forest / Isolation Forest) |
-| **Packet Capture** | Scapy (live sniffing + PCAP replay) |
-
-**Key Features:**
-- 🔴 **Live Network Monitoring** — sniff packets on any network interface in real-time
-- 📂 **PCAP Simulation Mode** — replay `.pcap` files without a live network
-- 🤖 **ML-based Threat Detection** — classifies traffic as Normal / Threat / DDoS
-- 📊 **Real-time Dashboard** — charts, flow inspector, IP reputation, mitigation status
-- 📧 **Email Alerts** — sends notifications when threats are detected
-- 👤 **Multi-User Auth** — secure session-based login with bcrypt password hashing
+| **Backend** | Python 3.10+, Flask 3.1, Scapy 2.6 |
+| **Machine Learning** | XGBoost (via scikit-learn 1.6), SHAP 0.45 |
+| **Database** | MySQL 8.0 (mysql-connector-python) |
+| **Frontend** | React 19, Vite 7, TailwindCSS 3.4, Chart.js 4.5 |
+| **Icons** | lucide-react |
+| **HTTP Client** | Axios |
 
 ---
 
-## 🏗️ System Architecture
+## 🚀 Installation
 
-```
-┌─────────────────────────────────────────────────────┐
-│                   Browser (React)                    │
-│            http://localhost:5173                     │
-└──────────────────────┬──────────────────────────────┘
-                       │ HTTP REST API
-┌──────────────────────▼──────────────────────────────┐
-│              Flask Backend (app.py)                  │
-│               http://localhost:5000                  │
-│  ┌──────────────┐  ┌─────────────┐  ┌────────────┐  │
-│  │ capture/     │  │ inference/  │  │ models/    │  │
-│  │ gateway_     │  │ ML engine   │  │ db.py      │  │
-│  │ sniffer.py   │  │             │  │            │  │
-│  └──────────────┘  └─────────────┘  └────────────┘  │
-└──────────────────────┬──────────────────────────────┘
-                       │
-┌──────────────────────▼──────────────────────────────┐
-│              MySQL Database (nids_db)                │
-│  Tables: admins, alerts, traffic_stats,             │
-│          system_settings, alert_state               │
-└─────────────────────────────────────────────────────┘
-```
+### Prerequisites
 
----
+- **Python 3.10+** with pip
+- **Node.js 18+** with npm
+- **MySQL 8.0+** running locally
+- **Npcap** (Windows) or **libpcap** (Linux) for live packet capture
+- Administrator/root privileges for raw socket access
 
-## ✅ Prerequisites
-
-Before starting, make sure the following are installed on your system:
-
-### Required Software
-
-| Software | Minimum Version | Download |
-|---|---|---|
-| **Python** | 3.10+ | [python.org](https://www.python.org/downloads/) |
-| **Node.js** | 18+ | [nodejs.org](https://nodejs.org/) |
-| **MySQL Server** | 8.0+ | [mysql.com](https://dev.mysql.com/downloads/mysql/) |
-| **Npcap** *(Windows only)* | Latest | [npcap.com](https://npcap.com/#download) |
-| **Git** *(optional)* | Any | [git-scm.com](https://git-scm.com/) |
-
-> **⚠️ Windows Users:** You **MUST** install [Npcap](https://npcap.com/#download) for live packet capture to work with Scapy. During installation, check **"Install Npcap in WinPcap API-compatible mode"**.
-
----
-
-## 🚀 Installation Guide
-
-Open a **PowerShell** or **Command Prompt** terminal and follow these steps in order.
-
----
-
-### Step 1 — Clone / Download the Project
-
-If you have Git:
-```bash
-git clone <your-repo-url>
-cd "Threat and ddos"
-```
-
-Otherwise, extract the ZIP file and navigate into the project folder:
-```bash
-cd "c:\Users\ADMIN\Desktop\Project\Threat and ddos"
-```
-
----
-
-### Step 2 — Python Backend Setup
-
-#### 2a. Create a Virtual Environment
+### Step 1: Clone the Repository
 
 ```bash
-python -m venv nds_venv
+git clone https://github.com/Akshaykumarpv03/Network-Intrusion-Detection-System.git
+cd Network-Intrusion-Detection-System
 ```
 
-#### 2b. Activate the Virtual Environment
+### Step 2: Set Up Python Virtual Environment
 
-**Windows (PowerShell):**
-```powershell
-.\nds_venv\Scripts\Activate.ps1
+```bash
+python -m venv venv
+# Windows:
+venv\Scripts\activate
+# Linux/macOS:
+source venv/bin/activate
 ```
 
-**Windows (Command Prompt):**
-```cmd
-nds_venv\Scripts\activate.bat
-```
-
-> 💡 You should see `(nds_venv)` appear at the start of your terminal prompt, confirming the virtual environment is active.
-
-#### 2c. Install Python Dependencies
+### Step 3: Install Python Dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-This installs:
-- `Flask` — web framework
-- `flask-cors` — cross-origin resource sharing
-- `mysql-connector-python` — MySQL database connector
-- `scikit-learn`, `pandas`, `numpy`, `joblib` — ML libraries
-- `scapy` — packet capture library
-- `bcrypt` — password hashing
-- `python-dotenv` — environment variable loading
+### Step 4: Set Up MySQL Database
 
----
-
-### Step 3 — MySQL Database Setup
-
-#### 3a. Make sure MySQL Server is running
-
-Open **MySQL Workbench**, **XAMPP**, or start the service manually:
-```powershell
-# Start MySQL via services (run as Administrator)
-net start mysql80
-```
-
-#### 3b. Create the Database and Tables
-
-Run the automated setup script:
+**Option A: Interactive setup**
 ```bash
 python setup_database.py
 ```
 
-When prompted, enter your MySQL credentials:
-```
-Host [localhost]:       ← press Enter for default
-User [root]:            ← press Enter for default (or type your user)
-Password:               ← type your MySQL root password
-Port [3306]:            ← press Enter for default
-```
-
-The script will:
-- Create the `nids_db` database
-- Create all required tables (`admins`, `alerts`, `traffic_stats`, `system_settings`, `alert_state`)
-- Create a default admin account
-
-✅ Expected output:
-```
-✅ Connected to MySQL server
-✅ Database setup complete!
-✅ admins
-✅ alerts
-✅ traffic_stats
-✅ system_settings
-✅ alert_state
-✅ Admin user exists: admin
-```
-
-**Default admin credentials created:**
-- Username: `admin`
-- Password: `admin123`
-
----
-
-### Step 4 — Configure Environment Variables
-
-Edit the `.env` file in the project root to match your MySQL credentials:
-
+**Option B: Auto setup**
 ```bash
-# Open with notepad
-notepad .env
+python setup_database_auto.py
 ```
 
-Update these values:
-```ini
-# ----- Database (MySQL) -----
+**Option C: Manual**
+```bash
+mysql -u root -p < db/schema.sql
+```
+
+### Step 5: Configure Environment Variables
+
+Create or edit the `.env` file in the project root:
+
+```env
+# Database
 DB_HOST=localhost
-DB_USER=root               # ← change to your MySQL username
-DB_PASSWORD=your_password  # ← change to your MySQL password
-DB_NAME=nids_db
+DB_USER=your_mysql_user
+DB_PASSWORD=your_mysql_password
+DB_NAME=nids_new2
 DB_PORT=3306
 
-# ----- Flask App -----
-SECRET_KEY=your-secret-key-here   # ← change to any random string
-PORT=5000
+# Flask
+SECRET_KEY=change-this-to-a-random-secret
 
-# SMTP Configuration (Gmail — optional, for email alerts)
+# Email Alerts (Gmail example)
 SMTP_SERVER=smtp.gmail.com
 SMTP_PORT=587
-SENDER_EMAIL=your_email@gmail.com     # ← your Gmail address
-SENDER_PASSWORD=your_app_password     # ← Gmail App Password (not your normal password)
-
-# Feature Toggles
+SENDER_EMAIL=your_email@gmail.com
+SENDER_PASSWORD=your_app_password
 ENABLE_EMAIL_ALERTS=True
 EMAIL_COOLDOWN_SEC=300
 ```
 
-> **📌 Gmail App Password Setup:**
-> 1. Go to your Google Account → Security
-> 2. Enable **2-Step Verification**
-> 3. Go to **App Passwords** → generate a new one for "Mail"
-> 4. Paste that 16-character password into `SENDER_PASSWORD`
->
-> If you don't need email alerts, set `ENABLE_EMAIL_ALERTS=False`.
-
----
-
-### Step 5 — Frontend Setup
-
-#### 5a. Navigate to the frontend directory
+### Step 6: Start the Backend
 
 ```bash
-cd frontend
-```
-
-#### 5b. Install Node.js dependencies
-
-```bash
-npm install
-```
-
-This installs: React, Vite, TailwindCSS, Chart.js, Axios, React Router, and more.
-
-#### 5c. Go back to the project root
-
-```bash
-cd ..
-```
-
----
-
-## ▶️ Running the Project
-
-You need **two terminals open simultaneously** — one for the backend and one for the frontend.
-
----
-
-### Terminal 1 — Start the Backend (Flask API)
-
-Make sure the virtual environment is activated, then:
-
-```bash
-# From project root: c:\Users\ADMIN\Desktop\Project\Threat and ddos
-.\nds_venv\Scripts\Activate.ps1
 python app.py
 ```
 
-✅ You should see:
-```
-✅ DB migrations applied (display_name, avatar_url)
- * Running on http://0.0.0.0:5000
- * Debug mode: on
-```
+The Flask server starts on `http://127.0.0.1:5000`.
 
-The backend API is now running at: **http://localhost:5000**
-
----
-
-### Terminal 2 — Start the Frontend (React Dev Server)
+### Step 7: Install & Start the Frontend
 
 ```bash
-# From the frontend directory
 cd frontend
+npm install
 npm run dev
 ```
 
-✅ You should see:
-```
-  VITE v7.x.x  ready in xxx ms
-
-  ➜  Local:   http://localhost:5173/
-  ➜  Network: http://xxx.xxx.xxx.xxx:5173/
-```
-
-The frontend is now running at: **http://localhost:5173**
+The React dev server starts on `http://localhost:5173`.
 
 ---
 
-### Open the App
+## 📖 Usage
 
-Open your browser and go to:
+### Login
 
-```
-http://localhost:5173
-```
+Navigate to `http://localhost:5173` and click **Login**.
+
+- **Default credentials**: `admin` / `admin123`
+
+### Start Monitoring
+
+1. Go to **Admin Panel** from the sidebar
+2. Choose a detection mode:
+   - **Simulation**: Select a PCAP file from the `pcaps/` directory for replay
+   - **Live**: Select your network interface for real-time capture
+3. Click **Start Monitoring**
+
+### Dashboard States
+
+| State | Meaning | Visual |
+|---|---|---|
+| 🟢 `NORMAL` | All traffic within expected bounds | Green banner |
+| ⚠️ `THREAT` | Non-DDoS attack detected (PortScan, BruteForce, etc.) | Orange banner |
+| ⚠️ `DDOS_PREDICTED` | Early DDoS signature (probability 0.50–0.75) | Amber banner |
+| 🚨 `DDOS_DETECTED` | Confirmed DDoS attack (probability ≥ 0.75) | Red banner with confidence |
+
+### Key Pages
+
+- **Dashboard** — Real-time charts, status cards, incident timeline, live packet inspector
+- **Admin Panel** — Start/stop monitoring, select mode and PCAP files
+- **Alerts** — Filterable alert history by type, severity, and IP address
+- **Security Watchlist** — Track and manage suspicious IPs with risk scoring
+- **AI Explainer** — SHAP-based feature contribution analysis for any flow
+- **Settings** — Configure detection thresholds, email settings, and SMTP
 
 ---
 
-## 🔑 Default Login Credentials
+## 🤖 Machine Learning Models
 
-| Field | Value |
+### Binary Model (`models/model_binary.pkl`)
+
+- **Algorithm**: XGBoost (`binary:logistic`)
+- **Purpose**: Fast first-gate classifier — P(attack) < 0.50 = NORMAL
+- **Training**: Balanced dataset from sniffer-aligned PCAP captures
+
+### Multi-Class Threat Model (`models/model_threat.pkl`)
+
+- **Algorithm**: XGBoost (`multi:softprob`, 4 classes)
+- **Classes**: Normal, DDoS, PortScan, BruteForce
+- **Training**: User PCAP data + CICIDS2017 attack samples
+
+### 27-Feature Schema
+
+Both models use the same 27 network flow features aligned to CICFlowMeter format:
+
+```
+Flow Duration, Total Fwd/Bwd Packets, Total Length Fwd/Bwd,
+Fwd/Bwd Packet Length (Max/Min/Mean), Flow Bytes/s, Flow Packets/s,
+Flow IAT (Mean/Std), Fwd/Bwd IAT Mean, SYN/ACK/URG Flag Count,
+Average Packet Size, Avg Fwd Segment Size, Active Mean, Idle Mean,
+Init Win Bytes (Fwd/Bwd), Min Seg Size Forward
+```
+
+### Retraining
+
+Use the training notebook in `model_traing_code/nids_training_notebook.py` to retrain models with new datasets. The notebook supports Kaggle/Colab execution.
+
+---
+
+## 🔧 Troubleshooting
+
+| Issue | Solution |
 |---|---|
-| **Username** | `admin` |
-| **Password** | `admin123` |
-
-> ⚠️ Change your password immediately after first login via the Profile page.
-
----
-
-## 🖥️ Operating Modes
-
-The NIDS supports three detection modes, configurable from the **Admin Dashboard**:
-
-### 1. 🔴 Live Mode
-Captures packets from an actual network interface in real-time.
-- **Requires:** Npcap installed (Windows), admin/root privileges
-- **How to use:** Select `Live` mode in the Admin panel, choose your network interface (e.g., `Wi-Fi`, `Ethernet`), and click **Start Monitoring**
-
-### 2. 📂 Simulation / PCAP Mode
-Replays packets from a saved `.pcap` file — no live network required.
-- **Good for:** Testing, demos, and offline development
-- **How to use:** Place your `.pcap` file inside the `pcaps/` folder, select `Simulation` mode, enter the filename, and click **Start Monitoring**
-- **Included test file:** `test_attack.pcap` (in root directory)
-
-### 3. 🤖 Automatic (Default)
-Starts in simulation mode using the default PCAP if no interface is specified.
-
-> **Generating Test PCAP Files:**
-> ```bash
-> # Generate a demo PCAP with mixed normal and attack traffic
-> python generate_long_demo.py
->
-> # Generate a basic test PCAP
-> python generate_test_pcap.py
-> ```
-> Output files will be saved in the `pcaps/` directory.
+| **Port 5000 already in use** | Kill the process using port 5000, or Flask will auto-probe ports 5001–5010 |
+| **Frontend can't connect to backend** | The frontend auto-discovers the backend on ports 5000–5010. Ensure both are running |
+| **Database connection failed** | Verify MySQL is running, credentials in `.env` are correct, and `nids_new2` database exists |
+| **Scapy permission denied** | Run with administrator/root privileges for raw socket access |
+| **No traffic in Dashboard** | Start monitoring from Admin Panel. For simulation, ensure PCAPs exist in `pcaps/` |
+| **Email alerts not sending** | Check SMTP credentials in `.env`. For Gmail, use an App Password |
 
 ---
 
 ## 📁 Project Structure
 
 ```
-Threat and ddos/
-│
-├── app.py                    # 🏠 Main Flask application & all API routes
-├── requirements.txt          # 📦 Python dependencies
-├── .env                      # ⚙️  Environment configuration (DB, SMTP, keys)
-├── setup_database.py         # 🗄️  Interactive DB setup script
-├── setup_database_auto.py    # 🗄️  Automated DB setup (no prompts)
-│
-├── capture/
-│   └── gateway_sniffer.py   # 🔍 Packet capture engine (live + PCAP replay)
-│
-├── inference/
-│   └── ...                   # 🤖 ML inference pipeline
-│
-├── models/
-│   ├── db.py                 # 🗄️  Database connection & query layer
-│   ├── threat_model.pkl      # 🧠 Trained threat detection ML model
-│   ├── ddos_model.pkl        # 🧠 Trained DDoS detection ML model
-│   ├── scaler.pkl            # 📐 Feature scaler
-│   └── feature_order.pkl     # 📋 Feature column order for inference
-│
-├── utils/
-│   ├── email_service.py      # 📧 Email alert service
-│   ├── traffic_monitor.py    # 📊 Traffic statistics collector
-│   └── engine_history.py     # 📈 Rolling time-series history recorder
-│
-├── db/
-│   └── schema.sql            # 🗄️  SQL schema (tables + seed data)
-│
-├── pcaps/                    # 📂 Place your .pcap files here
-├── test_attack.pcap          # 🧪 Sample PCAP with attack traffic
-│
-├── frontend/                 # ⚛️  React + Vite frontend
-│   ├── src/                  # React source files
-│   ├── package.json          # Node.js dependencies
-│   ├── vite.config.js        # Vite configuration
-│   └── tailwind.config.js    # Tailwind CSS configuration
-│
-└── model_traing_code/        # 📓 Jupyter notebooks for model training
+├── app.py                      # Flask backend — routes, auth, API
+├── capture/gateway_sniffer.py  # Packet capture, ML inference, state machine
+├── flow_engine/                # Flow building and aggregation
+├── inference/                  # Feature mapping and prediction wrappers
+├── prediction/                 # MultiClassIDS compatibility layer
+├── models/                     # ML model .pkl files and database class
+├── utils/                      # Detection service, email, IP tracker, SHAP
+├── db/schema.sql               # MySQL schema (7 tables)
+├── frontend/src/               # React SPA (Dashboard, Admin, Alerts, etc.)
+├── pcaps/                      # Sample PCAP files for simulation
+└── model_traing_code/          # XGBoost training notebook
 ```
 
 ---
 
-## 🔗 API Endpoints Reference
+## 📄 License
 
-The backend exposes these REST API endpoints at `http://localhost:5000`:
-
-### Authentication
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/admin/login` | Login with username & password |
-| `POST` | `/api/admin/logout` | Logout and clear session |
-| `GET` | `/api/admin/me` | Get current logged-in user |
-
-### Monitoring Control
-| Method | Endpoint | Description |
-|---|---|---|
-| `POST` | `/api/monitor/start` | Start the detection engine |
-| `POST` | `/api/monitor/stop` | Stop the detection engine |
-| `GET` | `/api/admin/monitor/status` | Check engine status |
-
-### Dashboard Data
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/dashboard/stats` | Real-time stats (threat score, flows, status) |
-| `GET` | `/api/dashboard/traffic` | Rolling time-series traffic data |
-| `GET` | `/api/dashboard/events` | Security event log + incident timeline |
-| `GET` | `/api/dashboard/alerts` | Recent alerts (filterable by type/severity/IP) |
-| `GET` | `/api/dashboard/flows` | Live packet inspector flows |
-| `GET` | `/api/dashboard/mitigation` | IP reputation & mitigation status |
-
-### Admin Settings
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET/POST` | `/api/admin/settings` | Get/update system settings |
-| `GET/POST` | `/api/admin/profile` | Get/update admin profile |
-| `POST` | `/api/admin/change-password` | Change account password |
-
----
-
-## 🛠️ Troubleshooting
-
-### ❌ "ModuleNotFoundError" on `python app.py`
-**Cause:** Virtual environment not activated or dependencies not installed.
-```bash
-# Activate virtual environment
-.\nds_venv\Scripts\Activate.ps1
-# Re-install dependencies
-pip install -r requirements.txt
-```
-
-### ❌ "Cannot connect to MySQL / Access denied"
-**Cause:** Wrong credentials in `.env` or MySQL is not running.
-1. Start MySQL service: `net start mysql80`
-2. Verify credentials in `.env` match your MySQL setup
-3. Re-run: `python setup_database.py`
-
-### ❌ "ImportError: No module named scapy" or live capture fails
-**Cause:** Npcap not installed (Windows).
-1. Download Npcap from [npcap.com](https://npcap.com/#download)
-2. During install, check **"WinPcap API-compatible mode"**
-3. Restart your terminal and try again
-
-### ❌ Frontend shows CORS error or can't reach the API
-**Cause:** Backend not running, or origin mismatch.
-1. Make sure `python app.py` is running in a separate terminal
-2. Ensure the frontend runs on port `5173` (default Vite port)
-3. Check `app.py` top — allowed origins are `localhost:5173` and `localhost:3000`
-
-### ❌ "PCAP file not found" in Simulation mode
-**Cause:** PCAP file path is wrong or file is missing.
-1. Place your `.pcap` file inside the `pcaps/` folder
-2. In the Admin panel, enter just the **filename** (e.g., `test_attack.pcap`), not the full path
-3. Or generate a test file: `python generate_test_pcap.py`
-
-### ❌ Dashboard shows all zeros / no data
-**Cause:** Monitoring engine is not running.
-1. Log in to the dashboard
-2. Navigate to the **Admin** panel
-3. Select a mode (Simulation recommended for testing)
-4. Click **Start Monitoring**
-
-### ⚙️ List Available Network Interfaces (for Live Mode)
-```bash
-python list_interfaces.py
-```
-This will print all available interfaces (e.g., `Wi-Fi`, `Ethernet`, `lo`).
-
----
-
-## 📝 Quick Start Checklist
-
-- [ ] Python 3.10+ installed
-- [ ] Node.js 18+ installed
-- [ ] MySQL 8.0+ installed and running
-- [ ] Npcap installed (Windows — required for live capture)
-- [ ] Virtual environment created and activated
-- [ ] `pip install -r requirements.txt` completed
-- [ ] `python setup_database.py` run successfully
-- [ ] `.env` file updated with correct DB credentials
-- [ ] `npm install` run inside `frontend/` folder
-- [ ] Terminal 1: `python app.py` running
-- [ ] Terminal 2: `cd frontend && npm run dev` running
-- [ ] Browser open at `http://localhost:5173`
-- [ ] Logged in with `admin` / `admin123`
-- [ ] Monitoring started from Admin panel
-
----
-
-## 👨‍💻 Tech Stack Summary
-
-```
-Backend:   Python 3.10, Flask 3.1, Scapy 2.6, scikit-learn 1.6
-Database:  MySQL 8.x (via mysql-connector-python)
-Frontend:  React 19, Vite 7, TailwindCSS 3, Chart.js 4, Axios
-Auth:      bcrypt + Flask sessions (cookie-based)
-```
-
----
-
-*For architecture details, see [ARCHITECTURE.md](ARCHITECTURE.md)*
+This project is developed as a final-year academic project. All rights reserved.

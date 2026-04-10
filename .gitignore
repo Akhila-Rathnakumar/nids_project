@@ -1,3 +1,7 @@
+# =========================
+# NIDS - Git Ignore Rules
+# =========================
+
 # Virtual environments
 venv/
 env/
@@ -6,14 +10,46 @@ nds_venv/
 .venv/
 
 # Environment & Secrets
-.ndsenv
+.env
 .env.*
 *.env
 config.py
 secrets.py
 
-# Other files to ignore
-pcaps/*.pcap
+# Python cache
 __pycache__/
 *.pyc
+*.pyo
+
+# Logs
+*.log
 debug.log
+
+# Temporary & generated files
+*.tmp
+*.txt
+!requirements.txt
+!README.md
+!QUICKSTART.md
+!ARCHITECTURE.md
+!RUN_APPLICATION.md
+clean_tree.txt
+tree_output.txt
+tmp_features.txt
+cookies.txt
+
+# Legacy / unused model files
+scaler_features.json
+
+# Node.js
+frontend/node_modules/
+frontend/dist/
+
+# PCAP files
+*.pcap
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo

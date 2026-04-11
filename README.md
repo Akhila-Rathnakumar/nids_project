@@ -1,6 +1,6 @@
 # 🛡️ IntrusionX — AI-Powered Network Intrusion Detection System
 
-IntrusionX is a full-stack, real-time Network Intrusion Detection System (NIDS) that uses machine learning to detect and classify network threats including DDoS attacks, port scans, and brute-force intrusions. It captures live network traffic or replays PCAP files, runs a two-stage XGBoost ML pipeline for threat classification, and presents results through a rich, real-time dashboard with incident timelines, SHAP-based explainability, and automated email alerts.
+IntrusionX is a full-stack, real-time Network Intrusion Detection System (NIDS) that uses machine learning to detect and classify network threats including DDoS attacks, port scans, and brute-force intrusions. It captures live network traffic or replays PCAP files, runs a two-stage ML pipeline (Random Forest + XGBoost) for threat classification, and presents results through a rich, real-time dashboard with incident timelines, SHAP-based explainability, and automated email alerts.
 
 Built with a Python Flask backend for packet processing and ML inference, a React frontend for real-time visualization, and MySQL for persistent storage, IntrusionX provides a complete monitoring solution from packet capture to actionable threat intelligence.
 
@@ -8,7 +8,7 @@ Built with a Python Flask backend for packet processing and ML inference, a Reac
 
 ## ✨ Features
 
-- **Two-Stage ML Detection** — Binary XGBoost gate (Normal vs. Attack) followed by a 4-class threat classifier (Normal, DDoS, PortScan, BruteForce)
+- **Two-Stage ML Detection** — Binary Random Forest gate (Normal vs. Attack) followed by a 4-class XGBoost threat classifier (Normal, DDoS, PortScan, BruteForce)
 - **4-State Detection Engine** — System transitions between `NORMAL`, `THREAT`, `DDOS_PREDICTED`, and `DDOS_DETECTED` based on model probabilities with moving-average smoothing
 - **Live Packet Capture** — Real-time network monitoring via Scapy with configurable interface selection
 - **PCAP Simulation Mode** — Replay recorded network captures with adjustable speed and optional looping
@@ -30,7 +30,7 @@ Built with a Python Flask backend for packet processing and ML inference, a Reac
 | Layer | Technology |
 |---|---|
 | **Backend** | Python 3.10+, Flask 3.1, Scapy 2.6 |
-| **Machine Learning** | XGBoost (via scikit-learn 1.6), SHAP 0.45 |
+| **Machine Learning** | Random Forest, XGBoost, scikit-learn 1.6, SHAP 0.45 |
 | **Database** | MySQL 8.0 (mysql-connector-python) |
 | **Frontend** | React 19, Vite 7, TailwindCSS 3.4, Chart.js 4.5 |
 | **Icons** | lucide-react |
@@ -172,7 +172,7 @@ Navigate to `http://localhost:5173` and click **Login**.
 
 ### Binary Model (`models/model_binary.pkl`)
 
-- **Algorithm**: XGBoost (`binary:logistic`)
+- **Algorithm**: Random Forest (`RandomForestClassifier`)
 - **Purpose**: Fast first-gate classifier — P(attack) < 0.50 = NORMAL
 - **Training**: Balanced dataset from sniffer-aligned PCAP captures
 
@@ -226,7 +226,7 @@ Use the training notebook in `model_traing_code/nids_training_notebook.py` to re
 ├── db/schema.sql               # MySQL schema (7 tables)
 ├── frontend/src/               # React SPA (Dashboard, Admin, Alerts, etc.)
 ├── pcaps/                      # Sample PCAP files for simulation
-└── model_traing_code/          # XGBoost training notebook
+└── model_traing_code/          # ML training notebook
 ```
 
 ---

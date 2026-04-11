@@ -284,7 +284,7 @@ print("Feature columns aligned:", user_df.columns.tolist()[:-1] == REQUIRED_FEAT
 
 
 # %% [markdown]
-# ## 2. Train the binary XGBoost model on balanced user data only
+# ## 2. Train the binary Random Forest model on balanced user data only
 
 # %%
 binary_df = build_binary_training_set(user_df)

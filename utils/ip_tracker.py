@@ -75,7 +75,8 @@ class SuspiciousIPTracker:
                 if existing:
                     # Update existing record
                     attack_types = json.loads(existing.get('attack_types') or '[]')
-                    if alert_type and alert_type not in attack_types:
+                    is_valid_threat = alert_type and "normal" not in alert_type.lower() and "benign" not in alert_type.lower()
+                    if is_valid_threat and alert_type not in attack_types:
                         attack_types.append(alert_type)
                     new_max = max(
                         float(existing.get('max_threat_score', 0)),
@@ -92,7 +93,8 @@ class SuspiciousIPTracker:
                     """, (new_max, risk_level, json.dumps(attack_types), src_ip))
                 else:
                     # Insert new record
-                    attack_types = [alert_type] if alert_type else []
+                    is_valid_threat = alert_type and "normal" not in alert_type.lower() and "benign" not in alert_type.lower()
+                    attack_types = [alert_type] if is_valid_threat else []
                     self.db.execute_query("""
                         INSERT INTO suspicious_ips
                         (ip_address, total_alerts, max_threat_score,

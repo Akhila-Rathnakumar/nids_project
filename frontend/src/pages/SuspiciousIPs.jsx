@@ -59,16 +59,25 @@ const featureReasonMap = {
 };
 
 function parseAttackTypes(value) {
-  if (Array.isArray(value)) return value;
-  if (typeof value === 'string') {
+  let arr = [];
+  if (Array.isArray(value)) {
+    arr = value;
+  } else if (typeof value === 'string') {
     try {
       const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed : [];
+      arr = Array.isArray(parsed) ? parsed : [];
     } catch {
-      return [];
+      arr = [];
     }
   }
-  return [];
+
+  const filtered = arr.filter(t => {
+    if (!t) return false;
+    const lower = String(t).toLowerCase();
+    return !lower.includes('normal') && !lower.includes('fallback') && String(t).trim() !== '';
+  });
+
+  return [...new Set(filtered)];
 }
 
 function formatTimestamp(value) {

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { Lock, User, Eye, EyeOff, ArrowLeft } from 'lucide-react';
 
@@ -10,7 +10,9 @@ export default function Login() {
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
+    const [googleLoading, setGoogleLoading] = useState(false);
     const navigate = useNavigate();
+    const location = useLocation();
 
     // Load remembered username on mount
     useEffect(() => {
@@ -20,6 +22,14 @@ export default function Login() {
             setRememberMe(true);
         }
     }, []);
+
+    useEffect(() => {
+        const params = new URLSearchParams(location.search);
+        const oauthError = params.get('error');
+        if (oauthError) {
+            setError(oauthError);
+        }
+    }, [location.search]);
 
     const handleLogin = async (e) => {
         e.preventDefault();
@@ -53,6 +63,12 @@ export default function Login() {
         } finally {
             setLoading(false);
         }
+    };
+
+    const handleGoogleLogin = () => {
+        setError('');
+        setGoogleLoading(true);
+        window.location.href = '/api/auth/google';
     };
 
     return (
@@ -181,6 +197,32 @@ export default function Login() {
                         ) : (
                             <span>Sign In</span>
                         )}
+                    </button>
+
+                    <div className="relative py-1">
+                        <div className="absolute inset-0 flex items-center">
+                            <div className="w-full border-t border-white/10"></div>
+                        </div>
+                        <div className="relative flex justify-center">
+                            <span className="bg-[#0b1120] px-3 text-xs font-semibold uppercase tracking-[0.2em] text-gray-500">
+                                Or
+                            </span>
+                        </div>
+                    </div>
+
+                    <button
+                        type="button"
+                        onClick={handleGoogleLogin}
+                        disabled={googleLoading}
+                        className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3 font-bold text-white transition-all hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-70 flex items-center justify-center space-x-3"
+                    >
+                        <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+                            <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.9-5.5 3.9-3.3 0-6-2.8-6-6.1s2.7-6.1 6-6.1c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.3 14.6 2.4 12 2.4 6.9 2.4 2.8 6.6 2.8 11.9S6.9 21.4 12 21.4c6.9 0 9.1-4.8 9.1-7.2 0-.5 0-.9-.1-1.3H12z" />
+                            <path fill="#34A853" d="M2.8 11.9c0 1.7.6 3.4 1.8 4.7l3-2.3c-.4-.7-.7-1.5-.7-2.4s.2-1.7.7-2.4l-3-2.3c-1.2 1.3-1.8 3-1.8 4.7z" />
+                            <path fill="#FBBC05" d="M12 21.4c2.6 0 4.8-.9 6.4-2.5l-3.1-2.4c-.8.6-1.8.9-3.3.9-2.5 0-4.7-1.7-5.4-4l-3 2.3c1.6 3.3 4.8 5.7 8.4 5.7z" />
+                            <path fill="#4285F4" d="M18.4 18.9c1.9-1.8 2.7-4.3 2.7-6.8 0-.5 0-.9-.1-1.3H12v3.9h5.5c-.3 1.5-1.2 2.8-2.5 3.7l3.4 2.5z" />
+                        </svg>
+                        <span>{googleLoading ? 'Redirecting to Google...' : 'Login with Google'}</span>
                     </button>
                 </form>
 

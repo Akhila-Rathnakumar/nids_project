@@ -2,6 +2,8 @@ import mysql.connector
 from mysql.connector import pooling, Error
 import time
 import json
+import re
+import secrets
 from datetime import datetime
 
 class Database:
@@ -121,9 +123,68 @@ class Database:
 
     def get_admin_by_email(self, email):
         return self.fetch_one(
-            "SELECT id, username, email, display_name, last_login FROM admins WHERE email=%s AND is_active=1",
+            "SELECT id, username, email, COALESCE(display_name, username) as display_name, last_login FROM admins WHERE email=%s AND is_active=1",
             (email,)
         )
+
+    def _normalize_admin_username(self, value):
+        normalized = re.sub(r'[^a-zA-Z0-9_]+', '_', (value or '').strip().lower())
+        normalized = re.sub(r'_+', '_', normalized).strip('_')
+        return (normalized or 'google_admin')[:50]
+
+    def _build_unique_admin_username(self, value):
+        base = self._normalize_admin_username(value)
+        candidate = base
+        suffix = 1
+
+        while self.fetch_one("SELECT id FROM admins WHERE username=%s LIMIT 1", (candidate,)):
+            suffix_token = f"_{suffix}"
+            candidate = f"{base[:50 - len(suffix_token)]}{suffix_token}"
+            suffix += 1
+
+        return candidate
+
+    def upsert_google_admin(self, email, display_name=None, avatar_url=None):
+        normalized_email = (email or '').strip().lower()
+        if not normalized_email:
+            return None
+
+        existing = self.fetch_one(
+            "SELECT id FROM admins WHERE email=%s LIMIT 1",
+            (normalized_email,)
+        )
+
+        if existing:
+            self.execute_query(
+                """
+                UPDATE admins
+                SET email=%s,
+                    display_name=COALESCE(%s, display_name),
+                    avatar_url=COALESCE(%s, avatar_url),
+                    is_active=1,
+                    last_login=NOW()
+                WHERE id=%s
+                """,
+                (normalized_email, display_name or None, avatar_url or None, existing["id"])
+            )
+            return self.get_admin_by_id(existing["id"])
+
+        username_seed = display_name or normalized_email.split('@', 1)[0]
+        username = self._build_unique_admin_username(username_seed)
+        user_id = self.execute_query(
+            """
+            INSERT INTO admins (username, email, password_hash, display_name, avatar_url, last_login, is_active)
+            VALUES (%s, %s, %s, %s, %s, NOW(), 1)
+            """,
+            (
+                username,
+                normalized_email,
+                secrets.token_urlsafe(32),
+                display_name or username,
+                avatar_url or None,
+            )
+        )
+        return self.get_admin_by_id(user_id)
 
     def update_admin_profile(self, user_id, email=None, display_name=None):
         """Update a user's profile email and/or display name."""

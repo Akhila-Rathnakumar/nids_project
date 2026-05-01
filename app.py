@@ -10,8 +10,10 @@ import os
 import socket
 import time
 import threading
+from urllib.parse import urlencode, urlparse
 from dotenv import load_dotenv
 from flask_cors import CORS
+from authlib.integrations.flask_client import OAuth
 
 # --- IMPORTS ---
 from capture.gateway_sniffer import start_sniffing, replay_pcap, stop_sniffing as signal_stop_sniffing
@@ -42,6 +44,22 @@ CORS(app, supports_credentials=True, origins=[
     "http://localhost:3000",
     "http://127.0.0.1:3000",
 ])
+
+oauth = OAuth(app)
+google_client_id = os.environ.get('GOOGLE_CLIENT_ID', '').strip()
+google_client_secret = os.environ.get('GOOGLE_CLIENT_SECRET', '').strip()
+google_oauth = None
+
+if google_client_id and google_client_secret:
+    google_oauth = oauth.register(
+        name='google',
+        client_id=google_client_id,
+        client_secret=google_client_secret,
+        server_metadata_url='https://accounts.google.com/.well-known/openid-configuration',
+        client_kwargs={'scope': 'openid email profile'},
+    )
+else:
+    print("Google OAuth is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to enable it.")
 
 monitor_thread = None
 
@@ -151,6 +169,50 @@ def _serialize_user(user):
         'last_login': last_login.strftime('%Y-%m-%d %H:%M:%S') if isinstance(last_login, datetime) else str(last_login) if last_login else None,
     }
 
+def get_allowed_google_emails():
+    raw_value = os.environ.get('ALLOWED_GOOGLE_EMAILS', '')
+    return {
+        email.strip().lower()
+        for email in raw_value.split(',')
+        if email.strip()
+    }
+
+def is_google_email_allowed(email):
+    normalized_email = (email or '').strip().lower()
+    return normalized_email in get_allowed_google_emails()
+
+def get_frontend_base_url():
+    configured = os.environ.get('FRONTEND_URL', '').strip()
+    if configured:
+        return configured.rstrip('/')
+
+    stored_origin = session.get('oauth_frontend_origin', '').strip()
+    if stored_origin:
+        return stored_origin.rstrip('/')
+
+    for header_name in ('Origin', 'Referer'):
+        header_value = request.headers.get(header_name, '').strip()
+        if not header_value:
+            continue
+        parsed = urlparse(header_value)
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+
+    return 'http://localhost:5173'
+
+def build_frontend_url(path, params=None, base_url=None):
+    query = f"?{urlencode(params)}" if params else ""
+    return f"{(base_url or get_frontend_base_url()).rstrip('/')}{path}{query}"
+
+def get_google_redirect_uri():
+    configured_redirect = os.environ.get('GOOGLE_REDIRECT_URI', '').strip()
+    if configured_redirect:
+        return configured_redirect
+
+    forwarded_proto = request.headers.get('X-Forwarded-Proto', '').lower()
+    scheme = 'https' if request.is_secure or forwarded_proto == 'https' else 'http'
+    return url_for('google_auth_callback', _external=True, _scheme=scheme)
+
 # =========================
 # DECORATORS
 # =========================
@@ -225,6 +287,75 @@ def admin_login():
 def admin_logout():
     session.clear()
     return jsonify({'success': True, 'message': 'Logged out successfully'})
+
+@app.route('/api/auth/google')
+def google_auth_start():
+    if not google_oauth:
+        return redirect(build_frontend_url('/login', {'error': 'Google OAuth is not configured'}))
+
+    session['oauth_frontend_origin'] = get_frontend_base_url()
+    return google_oauth.authorize_redirect(get_google_redirect_uri())
+
+@app.route('/api/auth/google/callback')
+def google_auth_callback():
+    frontend_base_url = get_frontend_base_url()
+
+    auth_error = request.args.get('error')
+    if auth_error:
+        session.pop('oauth_frontend_origin', None)
+        error_message = request.args.get('error_description') or 'Google authentication was cancelled.'
+        return redirect(build_frontend_url('/login', {'error': error_message}, frontend_base_url))
+
+    if not google_oauth:
+        session.pop('oauth_frontend_origin', None)
+        return redirect(build_frontend_url('/login', {'error': 'Google OAuth is not configured'}, frontend_base_url))
+
+    try:
+        token = google_oauth.authorize_access_token()
+        userinfo_response = google_oauth.get(
+            'https://openidconnect.googleapis.com/v1/userinfo',
+            token=token,
+        )
+        userinfo_response.raise_for_status()
+        google_user = userinfo_response.json()
+    except Exception as e:
+        print(f"Google OAuth callback failed: {e}")
+        session.pop('oauth_frontend_origin', None)
+        return redirect(build_frontend_url('/login', {'error': 'Google authentication failed. Please try again.'}, frontend_base_url))
+
+    email = (google_user.get('email') or '').strip().lower()
+    display_name = (google_user.get('name') or '').strip() or email.split('@', 1)[0]
+    avatar_url = google_user.get('picture')
+
+    if not email or not google_user.get('email_verified', False):
+        session.pop('oauth_frontend_origin', None)
+        return redirect(build_frontend_url('/login', {'error': 'Google account email could not be verified.'}, frontend_base_url))
+
+    if not is_google_email_allowed(email):
+        session.pop('oauth_frontend_origin', None)
+        return redirect(build_frontend_url('/login', {'error': 'Access denied: your email is not authorized'}, frontend_base_url))
+
+    try:
+        user = db.upsert_google_admin(email=email, display_name=display_name, avatar_url=avatar_url)
+        if not user:
+            raise RuntimeError('No admin record returned for Google login')
+
+        session.permanent = False
+        session['user_id'] = user['id']
+        session['username'] = user['username']
+
+        try:
+            if user.get('email') and email_service.enabled:
+                _send_login_notification(user)
+        except Exception as e:
+            print(f"Post-Google-login tasks failed: {e}")
+    except Exception as e:
+        print(f"Google login provisioning failed: {e}")
+        session.pop('oauth_frontend_origin', None)
+        return redirect(build_frontend_url('/login', {'error': 'Unable to complete Google sign-in.'}, frontend_base_url))
+
+    session.pop('oauth_frontend_origin', None)
+    return redirect(build_frontend_url('/app/dashboard', base_url=frontend_base_url))
 
 @app.route('/api/admin/me')
 def admin_me():
@@ -638,41 +769,8 @@ def api_explain():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 if __name__ == '__main__':
-    def _can_bind(host, port):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            sock.bind((host, port))
-            return True
-        except OSError:
-            return False
-        finally:
-            sock.close()
-
-    def _resolve_bind_target():
-        requested_host = os.environ.get('HOST') or os.environ.get('APP_HOST') or '127.0.0.1'
-        requested_port = int(os.environ.get('PORT', 5000))
-
-        primary = (requested_host, requested_port)
-        candidates = [primary]
-
-        if requested_host != '127.0.0.1':
-            candidates.append(('127.0.0.1', requested_port))
-
-        for host, port in candidates:
-            if _can_bind(host, port):
-                if (host, port) != primary:
-                    print(f"⚠️ Bind fallback: {requested_host}:{requested_port} unavailable, using {host}:{port}")
-                return host, port
-
-        for port in range(requested_port + 1, requested_port + 11):
-            if _can_bind('127.0.0.1', port):
-                print(f"⚠️ Port {requested_port} unavailable, using 127.0.0.1:{port}")
-                return '127.0.0.1', port
-
-        raise OSError(
-            f"Could not bind Flask server to {requested_host}:{requested_port} "
-            f"or fallback ports {requested_port + 1}-{requested_port + 10}"
-        )
-
-    host, port = _resolve_bind_target()
+    host = os.environ.get('HOST') or os.environ.get('APP_HOST') or '127.0.0.1'
+    port = int(os.environ.get('PORT', 5000))
+    
+    print(f"🚀 Starting Flask server on http://{host}:{port}")
     app.run(host=host, port=port, debug=True)

@@ -131,9 +131,8 @@ def setup_database():
             print("\n" + "=" * 50)
             print("Database setup complete!")
             print("=" * 50)
-            print("\nDefault admin credentials:")
-            print("  Username: admin")
-            print("  Password: admin123")
+            print("\nAdmin account:")
+            print("  Check your database configuration for the admin account.")
             print("\nYou can now run: python app.py")
             print("=" * 50)
             return True

@@ -116,9 +116,7 @@ CREATE TABLE IF NOT EXISTS ip_alert_history (
 -- INITIAL DATA
 -- =========================
 
-INSERT INTO admins (username, email, password_hash) 
-VALUES ('admin', 'admin@nids.local', 'admin123')
-ON DUPLICATE KEY UPDATE username=username;
+
 
 INSERT INTO system_settings (setting_key, setting_value) VALUES
     ('detection_mode', 'simulation'),

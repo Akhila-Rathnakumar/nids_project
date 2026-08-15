@@ -87,9 +87,8 @@ def main():
     print("=" * 50)
     print("\nTo start the application:")
     print("  python app.py")
-    print("\nDefault admin credentials:")
-    print("  Username: admin")
-    print("  Password: admin123")
+    print("\nAdmin account:")
+    print("  Check the database/setup configuration for the admin account.")
     print("=" * 50)
 
 if __name__ == '__main__':
